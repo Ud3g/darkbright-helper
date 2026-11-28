@@ -1723,8 +1723,9 @@ thread_local! {
     /// Which of the footer link's two embedded links (`0` or `1`) Enter
     /// opens and Tab moves on from. Always the link the control marks
     /// `LIS_FOCUSED`, so its focus rectangle never shows a different one:
-    /// the keyboard paths write both together, and after a mouse press,
-    /// where the control moves the mark itself, the mark is copied here.
+    /// the keyboard paths write both through [`set_footer_link_focus`], and
+    /// after a mouse press, where the control moves the mark itself, the
+    /// mark is copied here.
     static FOOTER_LINK_FOCUS: Cell<i32> = const { Cell::new(0) };
 
     /// Set while the control's own `WM_LBUTTONDOWN` handling runs, which is
@@ -1788,7 +1789,6 @@ unsafe extern "system" fn footer_link_subclass_proc(
             WM_SETFOCUS => {
                 let result = DefSubclassProc(hwnd, msg, wparam, lparam);
                 if !FOOTER_LINK_MOUSE_PRESS.with(Cell::get) {
-                    FOOTER_LINK_FOCUS.with(|f| f.set(0));
                     set_footer_link_focus(hwnd, 0);
                 }
                 result
@@ -1833,7 +1833,6 @@ unsafe extern "system" fn footer_link_subclass_proc(
                     // path normal keyboard navigation takes.
                     return LRESULT(0);
                 }
-                FOOTER_LINK_FOCUS.with(|f| f.set(next));
                 set_footer_link_focus(hwnd, next);
                 LRESULT(0)
             }
@@ -1889,17 +1888,19 @@ unsafe extern "system" fn footer_link_subclass_proc(
     }
 }
 
-/// Moves the control's `LIS_FOCUSED` mark to embedded link `focused`.
+/// Makes embedded link `focused` the one Enter opens and moves the control's
+/// `LIS_FOCUSED` mark to it — the two only ever change together here.
 ///
-/// One write is all it takes, and a second one clearing the bit on the other
-/// link would undo it: the control keeps a single mark rather than a bit per
-/// link, so setting the bit on one link takes it off the other, and clearing
-/// it on *any* link leaves none marked.
+/// One write is all the mark takes, and a second one clearing the bit on the
+/// other link would undo it: the control keeps a single mark rather than a
+/// bit per link, so setting the bit on one link takes it off the other, and
+/// clearing it on *any* link leaves none marked.
 ///
 /// The control repaints only the link it was told about, so the whole row is
 /// invalidated here: the link the mark came from would otherwise keep its
 /// focus rectangle on screen next to the new one.
 fn set_footer_link_focus(hwnd: HWND, focused: i32) {
+    FOOTER_LINK_FOCUS.with(|f| f.set(focused));
     exchange_footer_link_focus_state(hwnd, LM_SETITEM, focused, LIS_FOCUSED);
     unsafe {
         let _ = InvalidateRect(Some(hwnd), None, true);
@@ -2870,8 +2871,9 @@ mod tests {
     // ── Footer link ──────────────────────────────────────────────────────
     // These tests drive a real `SysLink` that carries the footer link's
     // subclass, inside a host window that is never shown, with the mouse and
-    // key messages the control would otherwise get from the input queue. What
-    // they assert is what the controller is sent.
+    // key messages the control would otherwise get from the input queue. They
+    // assert what the controller is sent and, for the focus rectangle, which
+    // link the control marks.
 
     /// Window procedure of the host: routes the link's notifications through
     /// the real [`handle_notify`] and nothing else.
