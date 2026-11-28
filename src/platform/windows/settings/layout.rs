@@ -708,11 +708,12 @@ pub(super) const CONTROLS: &[ControlSpec] = &[
     },
     // ── Footer ──────────────────────────────────────────────────────────
     // One SysLink carries both links as flowing text, `iLink` (0 = config
-    // file, 1 = log folder) telling window.rs's NM_CLICK handler which one
-    // was clicked; the middot between them is part of that same flow, not a
-    // separate control. SysLink markup: the visible text is exactly the
-    // spec's wording; the `<a>` tags are SysLink's own syntax for "this span
-    // is the hyperlink", not additional user-facing text.
+    // file, 1 = log folder) telling window.rs's notification handler which
+    // one was clicked or had Enter pressed on it; the middot between them is
+    // part of that same flow, not a separate control. SysLink markup: the
+    // visible text is exactly the spec's wording; the `<a>` tags are
+    // SysLink's own syntax for "this span is the hyperlink", not additional
+    // user-facing text.
     // The row has always had the full width between the margins to draw in;
     // the authored 250 was simply too narrow for its own text, which needs 177
     // in English and 272 in German.
