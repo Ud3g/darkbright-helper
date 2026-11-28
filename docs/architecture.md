@@ -1943,7 +1943,9 @@ and the focus rectangle are all the control's own. A click arrives as
 `NMLINK`'s `iLink`, and one handler opens the target for both.
 `IsDialogMessageW` needs no help either: through `WM_GETDLGCODE` the
 control claims Enter, so the key never reaches the default button, and
-claims Tab for as long as another link follows in that direction. An
+claims Tab for as long as another link follows in that direction. One thing
+about it looks like a bug and is not: keyboard focus always arrives on the
+first link, also with Shift+Tab from the control after the pair. An
 earlier version did subclass the control, to track link focus and dispatch
 Enter itself, on the belief that `NM_RETURN` failed to arrive past the
 first link. That belief did not hold up when it was checked against the

@@ -1654,10 +1654,6 @@ fn handle_notify(hwnd: HWND, lparam: LPARAM) -> u32 {
             }
             0
         }
-        // The footer SysLink carries both links as one control; which one
-        // was clicked, or had the keyboard when Enter was pressed, comes from
-        // NMLINK's embedded-link index, not the control id (there is only one
-        // id now).
         NM_CLICK | NM_RETURN if id == ID_LINK_CONFIG => {
             let nmlink_ptr: *const NMLINK = hdr_ptr.cast();
             let message = unsafe { nmlink_ptr.as_ref() }
@@ -1679,11 +1675,9 @@ fn handle_notify(hwnd: HWND, lparam: LPARAM) -> u32 {
 /// for, in the order of its markup; `None` for an index it does not have.
 /// A click and Enter both go through here.
 ///
-/// This and the notification arm that calls it are all the code the footer
-/// links have. The control is deliberately left without a subclass: Tab
-/// order, Enter, the focus mark and its rectangle are its own. See the
-/// footer link note in `docs/architecture.md`, "Settings Window", before
-/// adding one.
+/// The control is deliberately left without a subclass: Tab order, Enter,
+/// the focus mark and its rectangle are its own. See the footer link note in
+/// `docs/architecture.md`, "Settings Window", before adding one.
 fn footer_link_message(link: i32) -> Option<BrightnessMessage> {
     match link {
         0 => Some(BrightnessMessage::OpenConfigFile),
@@ -2618,9 +2612,7 @@ mod tests {
     // messages go straight to the control; keys go through `IsDialogMessageW`
     // on the host, as the settings window's message loop sends them, so the
     // dialog-key routing between the link and the default button is under
-    // test too. They assert what the controller is sent, where the keyboard
-    // focus ends up and, for the focus rectangle, which link the control
-    // marks.
+    // test too.
 
     /// Id of the host's first tab stop, the checkbox the keyboard is on before
     /// it reaches the link. Outside the layout table's id range, so nothing
@@ -2663,8 +2655,10 @@ mod tests {
 
     /// A footer link in a hidden host window, wired to a channel the way the
     /// settings window wires it to the controller, between two more tab
-    /// stops: a checkbox above it and the default button below it. Nothing
-    /// has the keyboard focus when the host is created.
+    /// stops: a checkbox above it and the default button below it. A checkbox
+    /// because it leaves Enter to the dialog; a push button would take the
+    /// key for itself, and the dialog would never be asked for its default
+    /// button. Nothing has the keyboard focus when the host is created.
     struct FooterLinkHost {
         host: HWND,
         above: HWND,
@@ -2675,7 +2669,7 @@ mod tests {
 
     impl FooterLinkHost {
         const WIDTH: i32 = 450;
-        /// Height of each of the host's three rows; the link is the top one.
+        /// Height of each of the host's three rows.
         const HEIGHT: i32 = 24;
 
         fn new() -> Self {
@@ -2723,7 +2717,7 @@ mod tests {
                     None,
                 )
                 .unwrap();
-                // Creation order is tab order: checkbox, link, default button.
+                // Creation order is tab order, whatever the rows say.
                 let child = |class, text, style, id: u16, row: i32| {
                     CreateWindowExW(
                         WINDOW_EX_STYLE(0),
@@ -2742,13 +2736,13 @@ mod tests {
                     .unwrap()
                 };
                 let button = |style: i32| WS_TABSTOP | WINDOW_STYLE(style.cast_unsigned());
-                let above = child(WC_BUTTON, w!(""), button(BS_AUTOCHECKBOX), ID_ABOVE, 1);
+                let above = child(WC_BUTTON, w!(""), button(BS_AUTOCHECKBOX), ID_ABOVE, 0);
                 let link = child(
                     WC_LINK,
                     PCWSTR(text.as_ptr()),
                     WINDOW_STYLE(link_style),
                     ID_LINK_CONFIG,
-                    0,
+                    1,
                 );
                 let default_button =
                     child(WC_BUTTON, w!(""), button(BS_DEFPUSHBUTTON), ID_CLOSE, 2);
@@ -2836,7 +2830,8 @@ mod tests {
 
         /// One key press, routed as the settings window's message loop routes
         /// it: through `IsDialogMessageW` on the host, addressed to whichever
-        /// control has the keyboard focus.
+        /// control has the keyboard focus. The key-down is the whole press: it
+        /// is what dialog navigation and the link act on.
         fn press(&self, key: VIRTUAL_KEY) {
             // SAFETY: `IsDialogMessageW` reads `msg` only while it runs.
             unsafe {
@@ -2863,8 +2858,9 @@ mod tests {
 
         /// Runs `keys` with Shift held down, as far as this thread can tell.
         /// `IsDialogMessageW` and the control read the key from the thread's
-        /// own keyboard state, which is all this writes: no input is
-        /// synthesised and no other thread sees it.
+        /// own keyboard state, where the high bit of a key's entry means
+        /// "down". That table is all this writes: no input is synthesised and
+        /// no other thread sees it.
         fn with_shift_held(keys: impl FnOnce()) {
             let set_shift = |held: bool| {
                 let mut state = [0u8; 256];
@@ -2910,8 +2906,9 @@ mod tests {
             }
         }
 
-        /// The embedded link the control marks `LIS_FOCUSED` — the one its
-        /// focus rectangle is drawn on — or `None` while it marks neither.
+        /// Which of its two embedded links the control marks `LIS_FOCUSED` —
+        /// the one its focus rectangle is drawn on — or `None` while it marks
+        /// neither.
         fn marked_link(&self) -> Option<i32> {
             (0..2).find(|&link| {
                 let mut item = LITEM {
@@ -3001,6 +2998,9 @@ mod tests {
         host.press(VK_TAB);
         host.press(VK_TAB);
         assert_eq!(unsafe { GetFocus() }, host.default_button);
+        // An earlier subclass of the control made it lose this style at this
+        // point; see the footer link note in docs/architecture.md, "Settings
+        // Window".
         let style = unsafe { GetWindowLongPtrW(host.link, GWL_STYLE) };
         assert_ne!(
             style & isize::try_from(WS_TABSTOP.0).unwrap(),
@@ -3009,6 +3009,9 @@ mod tests {
         );
     }
 
+    // The counterpart to every `default_button_presses() == 0` in this
+    // section: without it, a host whose default button never counts a press
+    // would let those assertions pass for a link that drops Enter.
     #[test]
     fn enter_on_a_control_that_does_not_claim_it_goes_to_the_default_button() {
         let host = FooterLinkHost::new();
