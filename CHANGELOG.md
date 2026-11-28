@@ -20,6 +20,9 @@ history lives in the git log.
 - The first click on "Open config file" or "Open log folder" in the settings
   window opens it. Unless the links already had keyboard focus, that click
   used to do nothing and it took a second one.
+- The focus rectangle on those two links follows the keyboard. "Open config
+  file" had none when reached with Tab, and after Tab and Shift+Tab the
+  rectangle stayed on "Open log folder" while Enter opened the config file.
 
 ## [0.13.0] — 2026-10-17
 

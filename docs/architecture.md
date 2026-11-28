@@ -1944,7 +1944,9 @@ under the button-up is the one it marks focused (`LIS_FOCUSED`). Two
 properties of that mark shape the tracking. It is a single mark, not a bit
 per link: setting the bit on one link takes it off the other, and clearing
 it on *any* link leaves none marked — so the subclass only ever sets it, on
-the link it wants marked. And a click on a control without keyboard focus
+the link it wants marked, and then invalidates the whole row, because the
+control repaints only the link the message names and the previous one would
+keep its focus rectangle. And a click on a control without keyboard focus
 marks the pressed link first and takes focus second, both from inside the
 button-down handling — so the subclass resets to the first link only when
 focus arrives from the keyboard, and after a mouse press copies the
@@ -2528,7 +2530,7 @@ The controller's own logic (every `SettingChanged` variant, debounced save timin
 - Dragging the settings title bar during a refresh (main loop must be unaffected — own thread)
 - Autostart registry entry appears/disappears
 - Logging restart hint
-- Both footer links: open the window fresh from the tray menu and click one link once — the first click must open its target. Close the window and repeat for the other link (a click on either link gives the pair keyboard focus, which would hide a swallowed first click on the other). Then, by keyboard: Tab from the control above lands on "Open config file" and a second Tab on "Open log folder"; Shift+Tab goes back from the second link to the first, and Shift+Tab from "Restore defaults" lands on the first link, not the second. Each link shows a focus rectangle while the keyboard is on it — the first one too — and Enter opens the link that has it, also right after a mouse click moved it to the other one
+- Both footer links: open the window fresh from the tray menu and click one link once — the first click must open its target. Close the window and repeat for the other link (a click on either link gives the pair keyboard focus, which would hide a swallowed first click on the other). Then, by keyboard: Tab from the control above lands on "Open config file" and a second Tab on "Open log folder"; Shift+Tab goes back from the second link to the first, and Shift+Tab from "Restore defaults" lands on the first link, not the second. Exactly one link shows a focus rectangle while the keyboard is on the pair — the first one too, and never both — and Enter opens the link that has it, also right after a mouse click moved it to the other one
 
 #### Language Switching Test
 

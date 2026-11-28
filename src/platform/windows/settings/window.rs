@@ -1895,8 +1895,15 @@ unsafe extern "system" fn footer_link_subclass_proc(
 /// link would undo it: the control keeps a single mark rather than a bit per
 /// link, so setting the bit on one link takes it off the other, and clearing
 /// it on *any* link leaves none marked.
+///
+/// The control repaints only the link it was told about, so the whole row is
+/// invalidated here: the link the mark came from would otherwise keep its
+/// focus rectangle on screen next to the new one.
 fn set_footer_link_focus(hwnd: HWND, focused: i32) {
     exchange_footer_link_focus_state(hwnd, LM_SETITEM, focused, LIS_FOCUSED);
+    unsafe {
+        let _ = InvalidateRect(Some(hwnd), None, true);
+    }
 }
 
 /// The embedded link the control itself currently marks `LIS_FOCUSED` — the
