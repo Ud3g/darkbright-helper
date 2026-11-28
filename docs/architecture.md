@@ -632,7 +632,7 @@ a serde default fails the whole parse for every user whose file predates it, whi
 
 **Invalid Config Handling: Error and Use Default**
 
-When a config value is invalid (e.g., `step_percent: 999`, `timeout_ms: 50`):
+When a config value is invalid (e.g., `step_percent: 200`, `timeout_ms: 50`):
 - Log an error describing the invalid value and which default is being used
 - Use the default value for that field
 - Continue startup normally
@@ -677,13 +677,14 @@ Example log output for an invalid value, as the structured `key=value` sink rend
 (emitted after the file sink attaches, so it reaches `darkbright.log` too — see §8, "Startup
 ordering"):
 ```
-[ERROR] Invalid config value, using default field=brightness.step_percent value=999 min=1 max=50 default=5
+[ERROR] Invalid config value, using default field=brightness.step_percent value=200 min=1 max=50 default=5
 [ERROR] Invalid config value exceeds maximum, using default field=refresh.periodic_seconds value=99999 max=3600 default=60
 ```
 
 A *type* error never reaches this path. `osd.timeout_ms` is a `u32`, so a hand-written `-5`
-fails in serde before `validate_and_fix` ever runs; the file is then treated as unparseable
-and goes down the backup-recovery route described below, not the repair route described here.
+fails in serde before `validate_and_fix` ever runs — as does `999` for `step_percent`, a
+`u8`; the file is then treated as unparseable and goes down the backup-recovery route
+described below, not the repair route described here.
 Only a value that parses and then falls outside its range is repaired against the table.
 
 **Atomic Writes & Backup Recovery**
@@ -1436,9 +1437,10 @@ The release workflow checks out with full history for this reason: a shallow
 checkout without the tag would stamp a release binary as a dev build.
 
 **Monitor Status Rows:**
-- Displayed at the top of the menu as disabled (non-clickable) items; Windows'
-  keyboard menu navigation skips grayed items too, so a monitor row is reachable
-  only by mouse
+- Displayed at the top of the menu as disabled (non-clickable) items. Windows'
+  keyboard menu navigation still stops on grayed items — only separators are
+  skipped — so a monitor row can carry the highlight from the keyboard as well as
+  from the mouse; a live text update leaves it in place (Live Tray Menu Rows Test)
 - Show current overlay opacity (🕶) and hardware brightness (🔆) for each monitor
 - Built when the menu opens via `TrayMenuOpening` request/response, then refreshed
   every 250 ms for as long as it stays open — a `SetTimer` started immediately
@@ -2411,9 +2413,10 @@ release history, not in a table here.
 7. **Expected**: that row updates and keeps the mouse highlight
 8. Hover "Settings" instead, then press the hotkey
 9. **Expected**: the highlight stays on "Settings", undisturbed
-10. Arrow-key down from the top of the menu — the grayed monitor rows are skipped,
-    so the keyboard selection lands on "Settings" — then press the hotkey
-11. **Expected**: the keyboard highlight is undisturbed
+10. Arrow-key down from the top of the menu — the keyboard selection lands on the
+    grayed rows too, only separators are skipped — until it rests on the row of the
+    monitor the mouse cursor is on, then press the hotkey
+11. **Expected**: the keyboard highlight stays on that row while its text updates
 12. Repeat on a dark system theme
 13. **Expected**: the updated row keeps the system menu colours
 14. With two identical monitors connected, keep the menu open for a minute
@@ -2469,7 +2472,7 @@ release history, not in a table here.
 #### File Logging Test
 1. Set `logging.file_enabled` to `true` in config
 2. Start the application (release build — no console needed)
-3. **Expected**: `%APPDATA%\BrightnessControl\darkbright.log` starts with a version-stamped "File logging enabled" line, followed by the config-load outcome ("Configuration loaded from file") and, with a deliberately out-of-range value such as `"step_percent": 999` in `config.json`, the corresponding "Invalid config value, using default" line; adjustments append info-level lines including `key=value` fields; `RUST_LOG` has no effect on the file
+3. **Expected**: `%APPDATA%\BrightnessControl\darkbright.log` starts with a version-stamped "File logging enabled" line, followed by the config-load outcome ("Configuration loaded from file") and, with a deliberately out-of-range value such as `"step_percent": 200` in `config.json`, the corresponding "Invalid config value, using default" line with its `key=value` fields — the value must still fit the field's integer type, see "Invalid Config Handling: Error and Use Default"; a brightness adjustment adds nothing at the default `info` level, its lines are all `debug`; `RUST_LOG` has no effect on the file
 4. Tray → "Open Log Folder"
 5. **Expected**: Explorer opens the folder containing `config.json` and `darkbright.log`
 6. Set `logging.file_level` to `"verbose"` (invalid) and restart
