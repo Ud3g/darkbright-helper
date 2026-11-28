@@ -1936,33 +1936,24 @@ synchronously re-enters every child's paint path, and each of those reads the
 live dark flag through that thread-local — while it is still empty the very
 first repaint would fall back to light regardless of the actual setting.
 
-The footer's merged SysLink also needed its own keyboard-activation
-subclass, unrelated to theming: past the first embedded link, the control's
-native `NM_RETURN` delivery on Enter proved unreliable, so the subclass
-tracks link focus itself and dispatches Enter directly instead of waiting on
-a notification that might never arrive. (Handed the key directly, a bare
-`SysLink` does send `NM_RETURN` for either link, so what failed in this
-window was presumably the dialog-key routing through `IsDialogMessageW`
-rather than the control's own Enter handling; #90 is to find out.) Mouse
-clicks stay with the control
-and arrive as `NM_CLICK`, and the control reports a click only if the link
-under the button-up is the one it marks focused (`LIS_FOCUSED`). Two
-properties of that mark shape the tracking. It is a single mark, not a bit
-per link: setting the bit on one link takes it off the other, and clearing
-it on *any* link leaves none marked — so the subclass only ever sets it, on
-the link it wants marked, and then invalidates the whole row, because the
-control repaints only the link the message names and the previous one would
-keep its focus rectangle. And a click on a control without keyboard focus
-marks the pressed link first and takes focus second, both from inside the
-button-down handling — so the subclass resets to the first link only when
-focus arrives from the keyboard, and after a mouse press copies the
-control's mark instead, which also makes Enter open the link that was
-clicked last. Getting either wrong swallows the first click on a link. The
-same subclass re-asserts `WS_TABSTOP` on
-`WM_KILLFOCUS`: comctl32 clears that style itself when focus leaves the
-control forward from its last link, which would otherwise drop the links
-out of the Shift+Tab order until something tabs into them from the front
-again.
+The footer's merged SysLink carries no subclass, and that is deliberate:
+Tab between its two embedded links, Enter, the focus mark (`LIS_FOCUSED`)
+and the focus rectangle are all the control's own. A click arrives as
+`NM_CLICK` and Enter as `NM_RETURN`, each naming the embedded link in
+`NMLINK`'s `iLink`, and one handler opens the target for both.
+`IsDialogMessageW` needs no help either: through `WM_GETDLGCODE` the
+control claims Enter, so the key never reaches the default button, and
+claims Tab for as long as another link follows in that direction. An
+earlier version did subclass the control, to track link focus and dispatch
+Enter itself, on the belief that `NM_RETURN` failed to arrive past the
+first link. That belief did not hold up when it was checked against the
+real window (#90), and the subclass itself caused the defects it then had
+to work around: the control lost `WS_TABSTOP` while the subclass moved the
+focus mark on Tab, which dropped the links out of the Shift+Tab order, and
+a focus mark moved at the wrong moment swallowed the first click on a link,
+because the control reports a click only if the link under the button-up
+is the one it marks focused. Do not reintroduce it. The footer-link tests
+in `settings/window.rs` hold the native behaviour in place.
 
 **DPI.** The window is created at the DPI of the monitor under the cursor
 (`MonitorFromPoint` + `GetDpiForMonitor`, computed before `CreateWindowExW`),
@@ -2524,7 +2515,7 @@ release history, not in a table here.
 
 #### Settings Window Test
 
-The controller's own logic (every `SettingChanged` variant, debounced save timing, rebind success/failure/revert, the capture-suspension reconciliation rules, restore-defaults, the merge-on-external-change save path) is covered by controller unit tests against fake seams, and the footer links' click and focus handling by tests in `settings/window.rs` that drive a real `SysLink` in a window that is never shown. What remains — real window behaviour, real theming, real hardware timing — is manual, carried over from the settings-window design spec's Testing section:
+The controller's own logic (every `SettingChanged` variant, debounced save timing, rebind success/failure/revert, the capture-suspension reconciliation rules, restore-defaults, the merge-on-external-change save path) is covered by controller unit tests against fake seams, and the footer links' click, keyboard and focus behaviour by tests in `settings/window.rs` that drive a real `SysLink` in a window that is never shown, its keys routed through `IsDialogMessageW`. What remains — real window behaviour, real theming, real hardware timing — is manual, carried over from the settings-window design spec's Testing section:
 
 - Live light/dark switch with the dialog open
 - Dragging across monitors with different DPI

@@ -558,11 +558,12 @@ the whole list:
   under test is the respawn budget and a fake supervisor would only be testing `RespawnGate`,
   which `core/reconcile.rs` already covers directly.
 - `settings/window.rs` creates a real `SysLink` in a host window that is never shown and
-  sends it the messages a click or a key press produces, because the footer link's subclass
-  is only right or wrong in terms of what the control does around it — when it takes focus,
-  which link it marks focused, whether it sends `NM_CLICK` — and a fake control would only
-  repeat the assumptions that turned out wrong. Nothing appears on screen and no input is
-  synthesised.
+  sends it the messages a click produces and, through `IsDialogMessageW`, the ones a key
+  press produces, because the footer link's handling is only right or wrong in terms of what
+  the control does — when it takes focus, which link it marks focused, which keys it claims
+  from the dialog, whether it sends `NM_CLICK` or `NM_RETURN` — and a fake control would
+  only repeat the assumptions that turned out wrong. Nothing appears on screen and no input
+  is synthesised.
 
 Anything else that needs a window, a device, or a theme belongs in the manual checklists in
 `docs/architecture.md`, not in a `#[test]`.
