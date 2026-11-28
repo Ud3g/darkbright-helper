@@ -1939,14 +1939,18 @@ subclass, unrelated to theming: past the first embedded link, the control's
 native `NM_RETURN` delivery on Enter proved unreliable, so the subclass
 tracks link focus itself and dispatches Enter directly instead of waiting on
 a notification that might never arrive. Mouse clicks stay with the control
-and arrive as `NM_CLICK`, which constrains the tracking: a click gives the
-control keyboard focus from inside its own button-down handling, and writing
-a link's focus state (`LM_SETITEM`) at that moment leaves no link marked
-focused, so the control drops the click — it only sends `NM_CLICK` for the
-focused link. The subclass therefore resets to the first link only when
-focus arrives from the keyboard; after a mouse press it reads back the link
-the control focused and continues from there, so Enter opens the link that
-was clicked last. The same subclass re-asserts `WS_TABSTOP` on
+and arrive as `NM_CLICK`, and the control reports a click only if the link
+under the button-up is the one it marks focused (`LIS_FOCUSED`). Two
+properties of that mark shape the tracking. It is a single mark, not a bit
+per link: setting the bit on one link takes it off the other, and clearing
+it on *any* link leaves none marked — so the subclass only ever sets it, on
+the link it wants marked. And a click on a control without keyboard focus
+marks the pressed link first and takes focus second, both from inside the
+button-down handling — so the subclass resets to the first link only when
+focus arrives from the keyboard, and after a mouse press copies the
+control's mark instead, which also makes Enter open the link that was
+clicked last. Getting either wrong swallows the first click on a link. The
+same subclass re-asserts `WS_TABSTOP` on
 `WM_KILLFOCUS`: comctl32 clears that style itself when focus leaves the
 control forward from its last link, which would otherwise drop the links
 out of the Shift+Tab order until something tabs into them from the front
@@ -2524,7 +2528,7 @@ The controller's own logic (every `SettingChanged` variant, debounced save timin
 - Dragging the settings title bar during a refresh (main loop must be unaffected — own thread)
 - Autostart registry entry appears/disappears
 - Logging restart hint
-- Both footer links: open the window fresh from the tray menu and click one link once — the first click must open its target. Close the window and repeat for the other link (a click on either link gives the pair keyboard focus, which would hide a swallowed first click on the other). Then, by keyboard: Tab from the control above lands on "Open config file" and a second Tab on "Open log folder"; Shift+Tab goes back from the second link to the first, and Shift+Tab from "Restore defaults" lands on the first link, not the second. Enter opens the link with the focus rectangle, also right after a mouse click moved it to the other one
+- Both footer links: open the window fresh from the tray menu and click one link once — the first click must open its target. Close the window and repeat for the other link (a click on either link gives the pair keyboard focus, which would hide a swallowed first click on the other). Then, by keyboard: Tab from the control above lands on "Open config file" and a second Tab on "Open log folder"; Shift+Tab goes back from the second link to the first, and Shift+Tab from "Restore defaults" lands on the first link, not the second. Each link shows a focus rectangle while the keyboard is on it — the first one too — and Enter opens the link that has it, also right after a mouse click moved it to the other one
 
 #### Language Switching Test
 
