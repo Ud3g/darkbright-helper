@@ -1675,17 +1675,15 @@ fn handle_notify(hwnd: HWND, lparam: LPARAM) -> u32 {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Footer Links
-// ─────────────────────────────────────────────────────────────────────────────
-// The footer `SysLink` is deliberately left without a subclass: Tab order,
-// Enter, the focus mark and its rectangle are the control's own. See the
-// footer link note in docs/architecture.md, "Settings Window", before adding
-// one.
-
 /// What embedded link `link` of the footer `SysLink` asks the controller
 /// for, in the order of its markup; `None` for an index it does not have.
 /// A click and Enter both go through here.
+///
+/// This and the notification arm that calls it are all the code the footer
+/// links have. The control is deliberately left without a subclass: Tab
+/// order, Enter, the focus mark and its rectangle are its own. See the
+/// footer link note in `docs/architecture.md`, "Settings Window", before
+/// adding one.
 fn footer_link_message(link: i32) -> Option<BrightnessMessage> {
     match link {
         0 => Some(BrightnessMessage::OpenConfigFile),
@@ -1764,6 +1762,15 @@ fn handle_destroy() {
     }
 }
 
+/// The window's answer to `DM_GETDEFID`: names `ID_CLOSE` as the default
+/// button, which is where `IsDialogMessageW` sends an Enter that the focused
+/// control does not claim. High word `DC_HASDEFID`, low word the id.
+#[must_use]
+fn default_button_reply() -> LRESULT {
+    let packed = (DC_HASDEFID << 16) | u32::from(ID_CLOSE);
+    LRESULT(isize::try_from(packed.cast_signed()).unwrap_or(0))
+}
+
 /// Window procedure for the settings window.
 ///
 /// # Safety
@@ -1782,12 +1789,7 @@ unsafe extern "system" fn settings_wnd_proc(
     // they take a bare `LPARAM` and cannot re-establish it themselves.
     unsafe {
         match msg {
-            DM_GETDEFID => {
-                // Tells IsDialogMessageW's Enter handling that ID_CLOSE is
-                // the default button: high word DC_HASDEFID, low word the id.
-                let packed = (DC_HASDEFID << 16) | u32::from(ID_CLOSE);
-                LRESULT(isize::try_from(packed.cast_signed()).unwrap_or(0))
-            }
+            DM_GETDEFID => default_button_reply(),
             WM_COMMAND => {
                 handle_command(hwnd, wparam);
                 LRESULT(0)
@@ -2330,10 +2332,12 @@ mod tests {
     use windows::Win32::UI::Controls::{
         LHITTESTINFO, LIF_ITEMINDEX, LIF_STATE, LIS_FOCUSED, LITEM, LM_GETITEM, LM_HITTEST,
     };
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_RETURN, VK_TAB};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyboardState, SetKeyboardState, VIRTUAL_KEY, VK_RETURN, VK_SHIFT, VK_TAB,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
-        BS_DEFPUSHBUTTON, BS_PUSHBUTTON, GWL_STYLE, GetWindowLongPtrW, WM_KEYDOWN, WM_LBUTTONDOWN,
-        WM_LBUTTONUP, WS_POPUP, WS_TABSTOP,
+        BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, GWL_STYLE, GetWindowLongPtrW, WM_KEYDOWN,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WS_POPUP, WS_TABSTOP,
     };
 
     use super::super::layout::{ID_OSD_OPACITY_UPDOWN, ID_OSD_TIMEOUT_UPDOWN, ID_STEP_UPDOWN};
@@ -2618,8 +2622,9 @@ mod tests {
     // focus ends up and, for the focus rectangle, which link the control
     // marks.
 
-    /// Id of the host's first tab stop, the control the keyboard is on before
-    /// it reaches the link. Outside the layout table's id range.
+    /// Id of the host's first tab stop, the checkbox the keyboard is on before
+    /// it reaches the link. Outside the layout table's id range, so nothing
+    /// in [`handle_notify`] takes it for one of the window's own checkboxes.
     const ID_ABOVE: u16 = 900;
 
     thread_local! {
@@ -2629,8 +2634,8 @@ mod tests {
     }
 
     /// Window procedure of the host: routes the link's notifications through
-    /// the real [`handle_notify`], names `ID_CLOSE` as the default button the
-    /// way the settings window does, and counts that button's presses.
+    /// the real [`handle_notify`], names the default button with the settings
+    /// window's own [`default_button_reply`], and counts that button's presses.
     unsafe extern "system" fn footer_host_proc(
         hwnd: HWND,
         msg: u32,
@@ -2639,10 +2644,7 @@ mod tests {
     ) -> LRESULT {
         match msg {
             WM_NOTIFY => LRESULT(isize::try_from(handle_notify(hwnd, lparam)).unwrap_or(0)),
-            DM_GETDEFID => {
-                let packed = (DC_HASDEFID << 16) | u32::from(ID_CLOSE);
-                LRESULT(isize::try_from(packed).unwrap())
-            }
+            DM_GETDEFID => default_button_reply(),
             WM_COMMAND if wparam.0 & 0xFFFF == usize::from(ID_CLOSE) => {
                 DEFAULT_BUTTON_PRESSES.with(|presses| presses.set(presses.get() + 1));
                 LRESULT(0)
@@ -2661,8 +2663,8 @@ mod tests {
 
     /// A footer link in a hidden host window, wired to a channel the way the
     /// settings window wires it to the controller, between two more tab
-    /// stops: a button above it and the default button below it. Nothing has
-    /// the keyboard focus when the host is created.
+    /// stops: a checkbox above it and the default button below it. Nothing
+    /// has the keyboard focus when the host is created.
     struct FooterLinkHost {
         host: HWND,
         above: HWND,
@@ -2721,7 +2723,7 @@ mod tests {
                     None,
                 )
                 .unwrap();
-                // Creation order is tab order: button, link, default button.
+                // Creation order is tab order: checkbox, link, default button.
                 let child = |class, text, style, id: u16, row: i32| {
                     CreateWindowExW(
                         WINDOW_EX_STYLE(0),
@@ -2740,7 +2742,7 @@ mod tests {
                     .unwrap()
                 };
                 let button = |style: i32| WS_TABSTOP | WINDOW_STYLE(style.cast_unsigned());
-                let above = child(WC_BUTTON, w!(""), button(BS_PUSHBUTTON), ID_ABOVE, 1);
+                let above = child(WC_BUTTON, w!(""), button(BS_AUTOCHECKBOX), ID_ABOVE, 1);
                 let link = child(
                     WC_LINK,
                     PCWSTR(text.as_ptr()),
@@ -2859,12 +2861,33 @@ mod tests {
             }
         }
 
+        /// Runs `keys` with Shift held down, as far as this thread can tell.
+        /// `IsDialogMessageW` and the control read the key from the thread's
+        /// own keyboard state, which is all this writes: no input is
+        /// synthesised and no other thread sees it.
+        fn with_shift_held(keys: impl FnOnce()) {
+            let set_shift = |held: bool| {
+                let mut state = [0u8; 256];
+                // SAFETY: both calls access the 256-byte table only while
+                // they run, and `state` is exactly that long.
+                unsafe {
+                    GetKeyboardState(&mut state).unwrap();
+                    state[usize::from(VK_SHIFT.0)] = if held { 0x80 } else { 0 };
+                    SetKeyboardState(&state).unwrap();
+                }
+            };
+            set_shift(true);
+            keys();
+            set_shift(false);
+        }
+
         fn default_button_presses() -> u32 {
             DEFAULT_BUTTON_PRESSES.with(Cell::get)
         }
 
         /// Sends the host a notification `code` that names embedded link
-        /// `link`, as if it came from the control with id `from`.
+        /// `link` and claims to come from the control with id `from`. Only the
+        /// id varies: the sending window it names is always the link.
         fn notify(&self, code: u32, from: u16, link: i32) {
             let mut notification = NMLINK::default();
             notification.hdr.hwndFrom = self.link;
@@ -2987,15 +3010,39 @@ mod tests {
     }
 
     #[test]
-    fn enter_away_from_the_footer_links_goes_to_the_default_button() {
+    fn enter_on_a_control_that_does_not_claim_it_goes_to_the_default_button() {
+        let host = FooterLinkHost::new();
+        host.focus_the_control_above();
+        host.press(VK_RETURN);
+        assert_eq!(host.opened(), []);
+        assert_eq!(FooterLinkHost::default_button_presses(), 1);
+    }
+
+    #[test]
+    fn shift_tab_from_the_next_control_comes_back_onto_the_footer_links() {
         let host = FooterLinkHost::new();
         host.focus_the_control_above();
         host.press(VK_TAB);
         host.press(VK_TAB);
         host.press(VK_TAB);
-        host.press(VK_RETURN);
-        assert_eq!(host.opened(), []);
-        assert_eq!(FooterLinkHost::default_button_presses(), 1);
+        FooterLinkHost::with_shift_held(|| host.press(VK_TAB));
+        assert_eq!(unsafe { GetFocus() }, host.link);
+        assert_eq!(host.marked_link(), Some(0));
+    }
+
+    #[test]
+    fn shift_tab_walks_back_from_the_second_footer_link_to_the_control_above() {
+        let host = FooterLinkHost::new();
+        host.focus_the_control_above();
+        host.press(VK_TAB);
+        host.press(VK_TAB);
+        FooterLinkHost::with_shift_held(|| {
+            host.press(VK_TAB);
+            assert_eq!(unsafe { GetFocus() }, host.link);
+            assert_eq!(host.marked_link(), Some(0));
+            host.press(VK_TAB);
+            assert_eq!(unsafe { GetFocus() }, host.above);
+        });
     }
 
     #[test]
