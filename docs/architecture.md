@@ -1437,9 +1437,10 @@ The release workflow checks out with full history for this reason: a shallow
 checkout without the tag would stamp a release binary as a dev build.
 
 **Monitor Status Rows:**
-- Displayed at the top of the menu as disabled (non-clickable) items; Windows'
-  keyboard menu navigation skips grayed items too, so a monitor row is reachable
-  only by mouse
+- Displayed at the top of the menu as disabled (non-clickable) items. Windows'
+  keyboard menu navigation still stops on grayed items — only separators are
+  skipped — so a monitor row can carry the highlight from the keyboard as well as
+  from the mouse; a live text update leaves it in place (Live Tray Menu Rows Test)
 - Show current overlay opacity (🕶) and hardware brightness (🔆) for each monitor
 - Built when the menu opens via `TrayMenuOpening` request/response, then refreshed
   every 250 ms for as long as it stays open — a `SetTimer` started immediately
