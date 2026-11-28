@@ -544,8 +544,8 @@ the clock, which is why the watchdog and refresh timing tests are deterministic.
 ### On the Windows side, test the pure helpers
 
 Thirteen of the `platform/windows/` files have tests, and most of them test only pure
-helpers — parsing, formatting, layout arithmetic. What is never tested is a live window, a
-real device, or a theme. Four files go further than pure helpers, deliberately, and they are
+helpers — parsing, formatting, layout arithmetic. What is never tested is a window on screen, a
+real device, or a theme. Five files go further than pure helpers, deliberately, and they are
 the whole list:
 
 - `power.rs` calls `power_wnd_proc` directly to prove resume events reach the main thread.
@@ -557,6 +557,12 @@ the whole list:
 - `ddc_worker.rs` starts real OS threads through `DdcSupervisor::spawn`, because the thing
   under test is the respawn budget and a fake supervisor would only be testing `RespawnGate`,
   which `core/reconcile.rs` already covers directly.
+- `settings/window.rs` creates a real `SysLink` in a host window that is never shown and
+  sends it the messages a click or a key press produces, because the footer link's subclass
+  is only right or wrong in terms of what the control does around it — when it takes focus,
+  which link it marks focused, whether it sends `NM_CLICK` — and a fake control would only
+  repeat the assumptions that turned out wrong. Nothing appears on screen and no input is
+  synthesised.
 
 Anything else that needs a window, a device, or a theme belongs in the manual checklists in
 `docs/architecture.md`, not in a `#[test]`.

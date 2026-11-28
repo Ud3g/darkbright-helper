@@ -1936,10 +1936,17 @@ first repaint would fall back to light regardless of the actual setting.
 
 The footer's merged SysLink also needed its own keyboard-activation
 subclass, unrelated to theming: past the first embedded link, the control's
-native `NM_RETURN` delivery on Enter proved unreliable (mouse clicks on
-either link were never affected), so the subclass tracks link focus itself
-and dispatches Enter directly instead of waiting on a notification that
-might never arrive. The same subclass re-asserts `WS_TABSTOP` on
+native `NM_RETURN` delivery on Enter proved unreliable, so the subclass
+tracks link focus itself and dispatches Enter directly instead of waiting on
+a notification that might never arrive. Mouse clicks stay with the control
+and arrive as `NM_CLICK`, which constrains the tracking: a click gives the
+control keyboard focus from inside its own button-down handling, and writing
+a link's focus state (`LM_SETITEM`) at that moment leaves no link marked
+focused, so the control drops the click — it only sends `NM_CLICK` for the
+focused link. The subclass therefore resets to the first link only when
+focus arrives from the keyboard; after a mouse press it reads back the link
+the control focused and continues from there, so Enter opens the link that
+was clicked last. The same subclass re-asserts `WS_TABSTOP` on
 `WM_KILLFOCUS`: comctl32 clears that style itself when focus leaves the
 control forward from its last link, which would otherwise drop the links
 out of the Shift+Tab order until something tabs into them from the front
@@ -2504,7 +2511,7 @@ release history, not in a table here.
 
 #### Settings Window Test
 
-The controller's own logic (every `SettingChanged` variant, debounced save timing, rebind success/failure/revert, the capture-suspension reconciliation rules, restore-defaults, the merge-on-external-change save path) is covered by controller unit tests against fake seams. What remains — real window behaviour, real theming, real hardware timing — is manual, carried over from the settings-window design spec's Testing section:
+The controller's own logic (every `SettingChanged` variant, debounced save timing, rebind success/failure/revert, the capture-suspension reconciliation rules, restore-defaults, the merge-on-external-change save path) is covered by controller unit tests against fake seams, and the footer links' click and focus handling by tests in `settings/window.rs` that drive a real `SysLink` in a window that is never shown. What remains — real window behaviour, real theming, real hardware timing — is manual, carried over from the settings-window design spec's Testing section:
 
 - Live light/dark switch with the dialog open
 - Dragging across monitors with different DPI
@@ -2517,7 +2524,7 @@ The controller's own logic (every `SettingChanged` variant, debounced save timin
 - Dragging the settings title bar during a refresh (main loop must be unaffected — own thread)
 - Autostart registry entry appears/disappears
 - Logging restart hint
-- Both footer links
+- Both footer links: open the window fresh from the tray menu and click one link once — the first click must open its target. Close the window and repeat for the other link (a click on either link gives the pair keyboard focus, which would hide a swallowed first click on the other). Then, by keyboard: Tab from the control above lands on "Open config file" and a second Tab on "Open log folder"; Shift+Tab goes back from the second link to the first, and Shift+Tab from "Restore defaults" lands on the first link, not the second. Enter opens the link with the focus rectangle, also right after a mouse click moved it to the other one
 
 #### Language Switching Test
 

@@ -15,6 +15,12 @@ history lives in the git log.
   message filter after the slash in `RUST_LOG=<level>/<filter>` is now matched
   as plain text and no longer takes a regular expression.
 
+### Fixed
+
+- The first click on "Open config file" or "Open log folder" in the settings
+  window opens it. Unless the links already had keyboard focus, that click
+  used to do nothing and it took a second one.
+
 ## [0.13.0] — 2026-10-17
 
 ### Added
