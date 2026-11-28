@@ -17,8 +17,9 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
     BST_CHECKED, BST_UNCHECKED, ICC_LINK_CLASS, ICC_STANDARD_CLASSES, ICC_UPDOWN_CLASS,
     INITCOMMONCONTROLSEX, InitCommonControlsEx, LIF_ITEMINDEX, LIF_STATE, LIS_FOCUSED,
-    LIST_ITEM_STATE_FLAGS, LITEM, LM_SETITEM, NM_CLICK, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR, NMLINK,
-    NMUPDOWN, UDN_DELTAPOS, UPDOWN_CLASS, WC_BUTTON, WC_COMBOBOX, WC_EDIT, WC_LINK, WC_STATIC,
+    LIST_ITEM_STATE_FLAGS, LITEM, LM_GETITEM, LM_SETITEM, NM_CLICK, NM_CUSTOMDRAW, NMCUSTOMDRAW,
+    NMHDR, NMLINK, NMUPDOWN, UDN_DELTAPOS, UPDOWN_CLASS, WC_BUTTON, WC_COMBOBOX, WC_EDIT, WC_LINK,
+    WC_STATIC,
 };
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -38,8 +39,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowTextW, ShowWindow, TranslateMessage, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE,
     WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
     WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_GETDLGCODE, WM_KEYDOWN, WM_KILLFOCUS,
-    WM_NCDESTROY, WM_NOTIFY, WM_SETFOCUS, WM_SETFONT, WM_SETICON, WM_SETTINGCHANGE, WNDCLASSEXW,
-    WS_CHILD, WS_TABSTOP, WS_VISIBLE,
+    WM_LBUTTONDOWN, WM_NCDESTROY, WM_NOTIFY, WM_SETFOCUS, WM_SETFONT, WM_SETICON, WM_SETTINGCHANGE,
+    WNDCLASSEXW, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
 };
 use windows::core::{Owned, PCWSTR, w};
 
@@ -1671,12 +1672,8 @@ fn handle_notify(hwnd: HWND, lparam: LPARAM) -> u32 {
         // control id (there is only one id now).
         NM_CLICK if id == ID_LINK_CONFIG => {
             let nmlink_ptr: *const NMLINK = hdr_ptr.cast();
-            let message =
-                unsafe { nmlink_ptr.as_ref() }.and_then(|nmlink| match nmlink.item.iLink {
-                    0 => Some(BrightnessMessage::OpenConfigFile),
-                    1 => Some(BrightnessMessage::TrayOpenLogFolder),
-                    _ => None,
-                });
+            let message = unsafe { nmlink_ptr.as_ref() }
+                .and_then(|nmlink| footer_link_message(nmlink.item.iLink));
             if let Some(message) = message {
                 with_window_state(|state| send_message(state, message));
             }
@@ -1694,8 +1691,9 @@ fn handle_notify(hwnd: HWND, lparam: LPARAM) -> u32 {
 // Footer Link Keyboard Activation (SysLink subclass)
 // ─────────────────────────────────────────────────────────────────────────────
 // SysLink's own Enter handling is unreliable past the first embedded link
-// (mouse clicks are unaffected, still handled by `NM_CLICK` above) — see
-// the footer SysLink note in docs/architecture.md §14. Rather than depend
+// (mouse clicks still arrive as `NM_CLICK` above; the subclass only has to
+// stay out of the control's way while it handles a press) — see the footer
+// SysLink note in docs/architecture.md, "Settings Window". Rather than depend
 // on the control's own internal link-focus state machine, this subclass
 // tracks which of the two links is keyboard-focused itself, drives the
 // control's `LIS_FOCUSED` bit to match (so the native paint still draws the
@@ -1706,17 +1704,34 @@ fn handle_notify(hwnd: HWND, lparam: LPARAM) -> u32 {
 /// `<a>` markup has exactly two: "Open config file" and "Open log folder".
 const FOOTER_LINK_COUNT: i32 = 2;
 
+/// What embedded link `link` of the footer `SysLink` asks the controller
+/// for, in the order of its markup; `None` for an index it does not have.
+/// A click and Enter both go through here.
+fn footer_link_message(link: i32) -> Option<BrightnessMessage> {
+    match link {
+        0 => Some(BrightnessMessage::OpenConfigFile),
+        1 => Some(BrightnessMessage::TrayOpenLogFolder),
+        _ => None,
+    }
+}
+
 /// Subclass id for the footer link. Ids only have to be unique per control,
 /// so this may repeat the ones `dark.rs` uses for its own subclasses.
 const FOOTER_LINK_SUBCLASS_ID: usize = 1;
 
 thread_local! {
-    /// Which of the footer link's two embedded links (`0` or `1`) is
-    /// keyboard-focused right now. Reset to `0` on every `WM_SETFOCUS`
-    /// (SysLink's own documented default, kept here rather than trusted
-    /// from the control); advanced or retreated only by this subclass's own
-    /// `WM_KEYDOWN` handling for `VK_TAB`.
+    /// Which of the footer link's two embedded links (`0` or `1`) Enter
+    /// opens and Tab moves on from. Always the link the control marks
+    /// `LIS_FOCUSED`, so its focus rectangle never shows a different one:
+    /// the keyboard paths write both through [`set_footer_link_focus`], and
+    /// after a mouse press, where the control moves the mark itself, the
+    /// mark is copied here.
     static FOOTER_LINK_FOCUS: Cell<i32> = const { Cell::new(0) };
+
+    /// Set while the control's own `WM_LBUTTONDOWN` handling runs, which is
+    /// where it takes keyboard focus on a click — what tells a
+    /// `WM_SETFOCUS` caused by the mouse from one caused by the keyboard.
+    static FOOTER_LINK_MOUSE_PRESS: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Installs the footer link's keyboard-activation subclass. Called once at
@@ -1736,7 +1751,8 @@ fn install_footer_link_subclass(hwnd: HWND) {
 /// Subclass procedure for the footer `SysLink`: takes over Tab and Enter so
 /// both embedded links are reachable from the keyboard, which the control's
 /// own handling gets wrong past the first link (see the section comment
-/// above), and removes itself on `WM_NCDESTROY`.
+/// above), follows the control's own focus mark on a mouse press, and
+/// removes itself on `WM_NCDESTROY`.
 ///
 /// # Safety
 ///
@@ -1764,10 +1780,29 @@ unsafe extern "system" fn footer_link_subclass_proc(
             // bookkeeping updates, then the explicit LM_SETITEM pins the
             // link state to match rather than trusting the control got
             // there itself.
+            //
+            // Not when the focus arrives from a mouse press, though: by then
+            // the control has marked the pressed link, and it reports the
+            // click only if that link is still the marked one at button-up —
+            // moving the mark to the first link would swallow a first click
+            // on the second.
             WM_SETFOCUS => {
                 let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-                FOOTER_LINK_FOCUS.with(|f| f.set(0));
-                set_footer_link_focus(hwnd, 0);
+                if !FOOTER_LINK_MOUSE_PRESS.with(Cell::get) {
+                    set_footer_link_focus(hwnd, 0);
+                }
+                result
+            }
+            // A press on a link makes the control move its own focus mark
+            // there, with or without a focus change. Copying it keeps Enter
+            // on the link the focus rectangle is drawn on.
+            WM_LBUTTONDOWN => {
+                FOOTER_LINK_MOUSE_PRESS.with(|p| p.set(true));
+                let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+                FOOTER_LINK_MOUSE_PRESS.with(|p| p.set(false));
+                if let Some(link) = focused_footer_link(hwnd) {
+                    FOOTER_LINK_FOCUS.with(|f| f.set(link));
+                }
                 result
             }
             // comctl32 clears the control's own WS_TABSTOP as focus leaves
@@ -1798,7 +1833,6 @@ unsafe extern "system" fn footer_link_subclass_proc(
                     // path normal keyboard navigation takes.
                     return LRESULT(0);
                 }
-                FOOTER_LINK_FOCUS.with(|f| f.set(next));
                 set_footer_link_focus(hwnd, next);
                 LRESULT(0)
             }
@@ -1808,12 +1842,9 @@ unsafe extern "system" fn footer_link_subclass_proc(
             // comment above) — so DefSubclassProc is deliberately never
             // called for this key.
             WM_KEYDOWN if wparam.0 == usize::from(VK_RETURN.0) => {
-                let message = if FOOTER_LINK_FOCUS.with(Cell::get) == 0 {
-                    BrightnessMessage::OpenConfigFile
-                } else {
-                    BrightnessMessage::TrayOpenLogFolder
-                };
-                with_window_state(|state| send_message(state, message));
+                if let Some(message) = footer_link_message(FOOTER_LINK_FOCUS.with(Cell::get)) {
+                    with_window_state(|state| send_message(state, message));
+                }
                 LRESULT(0)
             }
             // Tells IsDialogMessageW to hand Enter to this control always,
@@ -1857,33 +1888,61 @@ unsafe extern "system" fn footer_link_subclass_proc(
     }
 }
 
-/// Sets exactly one of the footer link's two embedded links as
-/// keyboard-focused via `LM_SETITEM`, clearing the other. `LIS_FOCUSED`
-/// only ever changes from here, in lockstep with [`FOOTER_LINK_FOCUS`], so
-/// the control's own paint never disagrees with which link Enter would
-/// activate.
+/// Makes embedded link `focused` the one Enter opens and moves the control's
+/// `LIS_FOCUSED` mark to it — the two only ever change together here.
+///
+/// One write is all the mark takes, and a second one clearing the bit on the
+/// other link would undo it: the control keeps a single mark rather than a
+/// bit per link, so setting the bit on one link takes it off the other, and
+/// clearing it on *any* link leaves none marked.
+///
+/// The control repaints only the link it was told about, so the whole row is
+/// invalidated here: the link the mark came from would otherwise keep its
+/// focus rectangle on screen next to the new one.
 fn set_footer_link_focus(hwnd: HWND, focused: i32) {
-    for link in 0..FOOTER_LINK_COUNT {
-        let mut item = LITEM {
-            mask: LIF_ITEMINDEX | LIF_STATE,
-            iLink: link,
-            stateMask: LIS_FOCUSED,
-            state: if link == focused {
-                LIS_FOCUSED
-            } else {
-                LIST_ITEM_STATE_FLAGS(0)
-            },
-            ..Default::default()
-        };
-        unsafe {
-            SendMessageW(
-                hwnd,
-                LM_SETITEM,
-                None,
-                Some(LPARAM((&raw mut item).expose_provenance().cast_signed())),
-            );
-        }
+    FOOTER_LINK_FOCUS.with(|f| f.set(focused));
+    exchange_footer_link_focus_state(hwnd, LM_SETITEM, focused, LIS_FOCUSED);
+    unsafe {
+        let _ = InvalidateRect(Some(hwnd), None, true);
     }
+}
+
+/// The embedded link the control itself currently marks `LIS_FOCUSED` — the
+/// one its focus rectangle is drawn on — or `None` while it marks neither.
+fn focused_footer_link(hwnd: HWND) -> Option<i32> {
+    (0..FOOTER_LINK_COUNT).find(|&link| {
+        exchange_footer_link_focus_state(hwnd, LM_GETITEM, link, LIST_ITEM_STATE_FLAGS(0))
+            .contains(LIS_FOCUSED)
+    })
+}
+
+/// Sends the footer link `message` for embedded link `link`'s `LIS_FOCUSED`
+/// bit — `LM_SETITEM` writes `state` to it, `LM_GETITEM` reads it — and
+/// returns the bit as the item holds it afterwards.
+fn exchange_footer_link_focus_state(
+    hwnd: HWND,
+    message: u32,
+    link: i32,
+    state: LIST_ITEM_STATE_FLAGS,
+) -> LIST_ITEM_STATE_FLAGS {
+    let mut item = LITEM {
+        mask: LIF_ITEMINDEX | LIF_STATE,
+        iLink: link,
+        stateMask: LIS_FOCUSED,
+        state,
+        ..Default::default()
+    };
+    // SAFETY: both messages access the `LITEM` their `lParam` points at only
+    // while the call runs, and `item` outlives it.
+    unsafe {
+        SendMessageW(
+            hwnd,
+            message,
+            None,
+            Some(LPARAM((&raw mut item).expose_provenance().cast_signed())),
+        );
+    }
+    item.state
 }
 
 /// The virtual-key code a `WM_GETDLGCODE` query is asking about, read from
@@ -2530,6 +2589,13 @@ impl SettingsSink for SettingsSinkImpl {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc::{Receiver, channel};
+
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::Controls::{LHITTESTINFO, LM_HITTEST};
+    use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
+    use windows::Win32::UI::WindowsAndMessaging::{WM_LBUTTONUP, WS_POPUP};
+
     use super::super::layout::{ID_OSD_OPACITY_UPDOWN, ID_OSD_TIMEOUT_UPDOWN, ID_STEP_UPDOWN};
     use super::*;
 
@@ -2800,5 +2866,288 @@ mod tests {
                 spec.updown_id
             );
         }
+    }
+
+    // ── Footer link ──────────────────────────────────────────────────────
+    // These tests drive a real `SysLink` that carries the footer link's
+    // subclass, inside a host window that is never shown, with the mouse and
+    // key messages the control would otherwise get from the input queue. They
+    // assert what the controller is sent and, for the focus rectangle, which
+    // link the control marks.
+
+    /// Window procedure of the host: routes the link's notifications through
+    /// the real [`handle_notify`] and nothing else.
+    unsafe extern "system" fn footer_host_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_NOTIFY {
+            return LRESULT(isize::try_from(handle_notify(hwnd, lparam)).unwrap_or(0));
+        }
+        // SAFETY: called by Windows as this class's window procedure, so the
+        // arguments are the ones `DefWindowProcW` expects for `msg`.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Opened {
+        ConfigFile,
+        LogFolder,
+    }
+
+    /// A footer link in a hidden host window, wired to a channel the way the
+    /// settings window wires it to the controller. The link has no keyboard
+    /// focus when the host is created.
+    struct FooterLinkHost {
+        host: HWND,
+        link: HWND,
+        messages: Receiver<BrightnessMessage>,
+    }
+
+    impl FooterLinkHost {
+        const WIDTH: i32 = 450;
+        const HEIGHT: i32 = 24;
+
+        fn new() -> Self {
+            let class_name = w!("DarkBrightFooterLinkTestHost");
+            let text = wide(strings(Lang::default()).footer_links);
+            // SAFETY: every pointer handed over here is read before its call
+            // returns — `icc` and `class` are locals, the class name is a
+            // `'static` literal, and `text` is NUL-terminated and declared
+            // above so it outlives the block. `RegisterClassExW` and
+            // `CreateWindowExW` copy what they keep.
+            let (host, link) = unsafe {
+                let icc = INITCOMMONCONTROLSEX {
+                    dwSize: u32::try_from(size_of::<INITCOMMONCONTROLSEX>()).unwrap(),
+                    dwICC: ICC_LINK_CLASS,
+                };
+                assert!(InitCommonControlsEx(&raw const icc).as_bool());
+                let hinstance: HINSTANCE = GetModuleHandleW(None).unwrap().into();
+                let class = WNDCLASSEXW {
+                    cbSize: u32::try_from(size_of::<WNDCLASSEXW>()).unwrap(),
+                    lpfnWndProc: Some(footer_host_proc),
+                    hInstance: hinstance,
+                    lpszClassName: class_name,
+                    ..Default::default()
+                };
+                // Fails with "class already exists" for every host after the
+                // first in this process, which is fine.
+                RegisterClassExW(&raw const class);
+                let host = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    class_name,
+                    w!(""),
+                    WS_POPUP,
+                    0,
+                    0,
+                    Self::WIDTH,
+                    Self::HEIGHT,
+                    None,
+                    None,
+                    Some(hinstance),
+                    None,
+                )
+                .unwrap();
+                let id = HMENU(std::ptr::without_provenance_mut(usize::from(
+                    ID_LINK_CONFIG,
+                )));
+                let link = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    WC_LINK,
+                    PCWSTR(text.as_ptr()),
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                    0,
+                    0,
+                    Self::WIDTH,
+                    Self::HEIGHT,
+                    Some(host),
+                    Some(id),
+                    Some(hinstance),
+                    None,
+                )
+                .unwrap();
+                (host, link)
+            };
+            install_footer_link_subclass(link);
+
+            // The link reaches the controller through the window state's
+            // `sender`; nothing on the paths these tests take reads another
+            // field, so the rest are placeholders.
+            let (sender, messages) = channel();
+            let state = WindowState {
+                hwnd: host,
+                lang: Cell::new(Lang::default()),
+                sender,
+                hwnd_slot: Arc::new(AtomicIsize::new(0)),
+                font_regular: Cell::new(HFONT::default()),
+                font_bold: Cell::new(HFONT::default()),
+                dpi: Cell::new(96),
+                dark: Cell::new(false),
+                palette: dark::Palette::new(),
+                last_focus: Cell::new(0),
+                last_periodic: Cell::new(0),
+                last_inactivity: Cell::new(0),
+                last_posted_step: Cell::new(None),
+                last_posted_timeout: Cell::new(None),
+                last_posted_opacity: Cell::new(None),
+                last_posted_periodic: Cell::new(None),
+                last_posted_inactivity: Cell::new(None),
+                hotkey_status_key: Cell::new(None),
+                hotkey_status_tone: Cell::new(HotkeyStatusTone::Error),
+                icons: Cell::new(None),
+            };
+            WINDOW_STATE.with(|s| *s.borrow_mut() = Some(state));
+
+            Self {
+                host,
+                link,
+                messages,
+            }
+        }
+
+        /// Which embedded link, if any, the control reports at client
+        /// x-coordinate `x` of its text row.
+        fn link_at(&self, x: i32) -> Option<i32> {
+            let mut info = LHITTESTINFO {
+                pt: POINT {
+                    x,
+                    y: Self::HEIGHT / 2,
+                },
+                ..Default::default()
+            };
+            // SAFETY: `LM_HITTEST` reads and fills the `LHITTESTINFO` its
+            // `lParam` points at, which outlives this synchronous call.
+            let hit = unsafe {
+                SendMessageW(
+                    self.link,
+                    LM_HITTEST,
+                    None,
+                    Some(LPARAM((&raw mut info).expose_provenance().cast_signed())),
+                )
+            };
+            (hit.0 != 0).then_some(info.item.iLink)
+        }
+
+        fn click(&self, link: i32) {
+            const MK_LBUTTON: usize = 1;
+            let left_edge = (0..Self::WIDTH)
+                .find(|&x| self.link_at(x) == Some(link))
+                .expect("the footer text has this link");
+            let x = left_edge + 2;
+            let position = LPARAM(isize::try_from(x | ((Self::HEIGHT / 2) << 16)).unwrap());
+            unsafe {
+                SendMessageW(
+                    self.link,
+                    WM_LBUTTONDOWN,
+                    Some(WPARAM(MK_LBUTTON)),
+                    Some(position),
+                );
+                SendMessageW(self.link, WM_LBUTTONUP, Some(WPARAM(0)), Some(position));
+            }
+        }
+
+        /// One key press delivered to the link, as `IsDialogMessageW` hands
+        /// it over once the control has claimed the key.
+        fn press(&self, key: VIRTUAL_KEY) {
+            unsafe {
+                SendMessageW(
+                    self.link,
+                    WM_KEYDOWN,
+                    Some(WPARAM(usize::from(key.0))),
+                    None,
+                );
+            }
+        }
+
+        /// Takes keyboard focus off the link and gives it back without any
+        /// mouse involvement, as tabbing out of and into the control does.
+        fn move_focus_away_and_back(&self) {
+            unsafe {
+                let _ = SetFocus(None);
+                let _ = SetFocus(Some(self.link));
+            }
+        }
+
+        /// Everything the link has asked the controller to open since the
+        /// last call, oldest first.
+        fn opened(&self) -> Vec<Opened> {
+            self.messages
+                .try_iter()
+                .map(|message| match message {
+                    BrightnessMessage::OpenConfigFile => Opened::ConfigFile,
+                    BrightnessMessage::TrayOpenLogFolder => Opened::LogFolder,
+                    other => panic!("a footer link sent {other:?}"),
+                })
+                .collect()
+        }
+    }
+
+    impl Drop for FooterLinkHost {
+        fn drop(&mut self) {
+            // SAFETY: this value created `host` on the thread now dropping
+            // it and is its only owner, so the window is destroyed exactly
+            // once and by the thread that may destroy it; the link goes
+            // with it as its child.
+            unsafe {
+                let _ = DestroyWindow(self.host);
+            }
+            if let Some(state) = WINDOW_STATE.with(|s| s.borrow_mut().take()) {
+                state.palette.destroy();
+            }
+        }
+    }
+
+    #[test]
+    fn a_first_click_on_a_footer_link_that_lacks_focus_opens_its_target() {
+        for (link, target) in [(0, Opened::ConfigFile), (1, Opened::LogFolder)] {
+            let host = FooterLinkHost::new();
+            host.click(link);
+            assert_eq!(host.opened(), [target]);
+        }
+    }
+
+    #[test]
+    fn enter_opens_the_footer_link_that_was_clicked_last() {
+        let host = FooterLinkHost::new();
+        // The first click also gives the control focus, the second finds it
+        // focused: the control handles the two differently.
+        host.click(1);
+        host.press(VK_RETURN);
+        host.click(0);
+        host.press(VK_RETURN);
+        assert_eq!(
+            host.opened(),
+            [
+                Opened::LogFolder,
+                Opened::LogFolder,
+                Opened::ConfigFile,
+                Opened::ConfigFile
+            ]
+        );
+    }
+
+    #[test]
+    fn focus_from_the_keyboard_starts_on_the_first_footer_link_even_after_a_click_on_the_second() {
+        let host = FooterLinkHost::new();
+        host.click(1);
+        host.move_focus_away_and_back();
+        host.press(VK_RETURN);
+        host.press(VK_TAB);
+        host.press(VK_RETURN);
+        assert_eq!(
+            host.opened(),
+            [Opened::LogFolder, Opened::ConfigFile, Opened::LogFolder]
+        );
+    }
+
+    #[test]
+    fn the_control_marks_the_footer_link_the_keyboard_is_on() {
+        let host = FooterLinkHost::new();
+        host.move_focus_away_and_back();
+        assert_eq!(focused_footer_link(host.link), Some(0));
+        host.press(VK_TAB);
+        assert_eq!(focused_footer_link(host.link), Some(1));
     }
 }
