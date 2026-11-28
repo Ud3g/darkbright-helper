@@ -1941,7 +1941,7 @@ tracks link focus itself and dispatches Enter directly instead of waiting on
 a notification that might never arrive. (Handed the key directly, a bare
 `SysLink` does send `NM_RETURN` for either link, so what failed in this
 window was presumably the dialog-key routing through `IsDialogMessageW`
-rather than the control's own Enter handling; that was not pursued.) Mouse
+rather than the control's own Enter handling; #90 is to find out.) Mouse
 clicks stay with the control
 and arrive as `NM_CLICK`, and the control reports a click only if the link
 under the button-up is the one it marks focused (`LIS_FOCUSED`). Two
