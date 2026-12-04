@@ -924,7 +924,7 @@ fn apply_individually(hwnd: HWND, plan: &Plan) {
 /// window is never the wrong size, not even for a frame. `WM_DPICHANGED`
 /// and a language change do, because both invalidate every measurement.
 pub(super) fn relayout(hwnd: HWND, dpi: u32, lang: Lang) {
-    let Some(mut measure) = GdiMeasure::new(dpi) else {
+    let Some(mut measure) = GdiMeasure::new(dpi, lang) else {
         log::warn!(dpi; "No measurement context; leaving the settings layout as it is");
         return;
     };
@@ -1094,8 +1094,9 @@ pub(super) fn configure_updowns(hwnd: HWND) {
 /// — rather than assumed as a constant: that stays correct across DPI and
 /// visual-style versions instead of encoding today's measured pixel count.
 /// Call once after [`layout`] has positioned both controls (creation, and
-/// again after `WM_DPICHANGED` rebuilds the fonts) so the reference edit's
-/// rect already reflects the current DPI.
+/// again whenever the fonts are rebuilt: on `WM_DPICHANGED`, and on a switch
+/// to a language drawn in another face) so the reference edit's rect already
+/// reflects the current DPI and font.
 ///
 /// A themed combo box can refuse a request that goes below its own
 /// visual-styles-driven minimum for the current font — `CB_SETITEMHEIGHT`

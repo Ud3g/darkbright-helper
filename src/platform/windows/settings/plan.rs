@@ -906,11 +906,15 @@ mod tests {
             .expect("the key-name table is never empty")
     }
 
-    /// A measurer for `dpi`, or a panic: a gate that silently measured
-    /// nothing would pass however badly the layout overflowed.
-    fn gate_measure(dpi: u32) -> GdiMeasure {
-        GdiMeasure::new(dpi).unwrap_or_else(|| {
-            panic!("no measurement context at {dpi} dpi — the gate measured nothing")
+    /// A measurer for `dpi` in `lang`'s own face, or a panic: a gate that
+    /// silently measured nothing would pass however badly the layout
+    /// overflowed.
+    fn gate_measure(dpi: u32, lang: Lang) -> GdiMeasure {
+        GdiMeasure::new(dpi, lang).unwrap_or_else(|| {
+            panic!(
+                "no measurement context for {} at {dpi} dpi — the gate measured nothing",
+                lang.tag()
+            )
         })
     }
 
@@ -931,7 +935,7 @@ mod tests {
     fn no_caption_overflows_its_slot_in_any_language_at_any_dpi() {
         let mut failures: Vec<String> = Vec::new();
         for (lang, dpi, version) in gate_cases() {
-            let mut m = gate_measure(dpi);
+            let mut m = gate_measure(dpi, lang);
             let plan = plan_layout(lang, dpi, version, &mut m);
             for spec in CONTROLS {
                 let placed = *plan.get(spec.id).expect("planned");
@@ -977,7 +981,7 @@ mod tests {
         // keeps an authored width or offset while the columns around it move.
         let mut failures: Vec<String> = Vec::new();
         for (lang, dpi, version) in gate_cases() {
-            let mut m = gate_measure(dpi);
+            let mut m = gate_measure(dpi, lang);
             let plan = plan_layout(lang, dpi, version, &mut m);
             for placed in &plan.controls {
                 if placed.x + placed.w > plan.client_w {
@@ -1014,7 +1018,7 @@ mod tests {
         // Combo entries are not CONTROLS rows, which is exactly why the
         // previous diagnostic never saw the log-level picker clip.
         for (lang, dpi, version) in gate_cases() {
-            let mut m = gate_measure(dpi);
+            let mut m = gate_measure(dpi, lang);
             let plan = plan_layout(lang, dpi, version, &mut m);
             for (id, entries) in combo_entries_for_gate(lang) {
                 let placed = *plan.get(id).expect("planned");
@@ -1049,7 +1053,7 @@ mod tests {
         // never sees it.
         let mut failures: Vec<String> = Vec::new();
         for (lang, dpi, version) in gate_cases() {
-            let mut m = gate_measure(dpi);
+            let mut m = gate_measure(dpi, lang);
             let plan = plan_layout(lang, dpi, version, &mut m);
             let placed = *plan.get(ID_HK_ERROR).expect("planned");
             for text in status_line_texts(lang) {
@@ -1069,7 +1073,7 @@ mod tests {
     #[test]
     fn no_two_planned_controls_overlap_in_any_language_at_any_dpi() {
         for (lang, dpi, version) in gate_cases() {
-            let mut m = gate_measure(dpi);
+            let mut m = gate_measure(dpi, lang);
             let plan = plan_layout(lang, dpi, version, &mut m);
             for (i, a) in plan.controls.iter().enumerate() {
                 for b in &plan.controls[i + 1..] {
@@ -1143,7 +1147,7 @@ mod tests {
         // looks at a row's height.
         let mut failures: Vec<String> = Vec::new();
         for (lang, dpi, version) in gate_cases() {
-            let mut m = gate_measure(dpi);
+            let mut m = gate_measure(dpi, lang);
             let plan = plan_layout(lang, dpi, version, &mut m);
             for spec in CONTROLS.iter().filter(|spec| draws_one_line(spec)) {
                 let placed = *plan.get(spec.id).expect("planned");
@@ -1166,7 +1170,7 @@ mod tests {
     #[test]
     fn the_planned_window_stays_within_its_bounds_in_any_language() {
         for (lang, dpi, version) in gate_cases() {
-            let mut m = gate_measure(dpi);
+            let mut m = gate_measure(dpi, lang);
             let plan = plan_layout(lang, dpi, version, &mut m);
             assert!(
                 plan.client_w <= scale_dimension(MAX_CLIENT_W, dpi),
@@ -1189,7 +1193,7 @@ mod tests {
         // name that outgrows this field outgrows the menu too.
         let mut failures: Vec<String> = Vec::new();
         for (lang, dpi, version) in gate_cases() {
-            let mut m = gate_measure(dpi);
+            let mut m = gate_measure(dpi, lang);
             let plan = plan_layout(lang, dpi, version, &mut m);
             let longest = longest_hotkey_display_text(lang, &mut m);
             for id in [ID_HK_UP, ID_HK_DOWN] {
