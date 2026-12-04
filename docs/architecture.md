@@ -656,7 +656,7 @@ map's contents are exempt (its key format is not yet a contract).
 | `refresh.inactivity_seconds` | 0 - 600 | 30 |
 | `logging.file_enabled` | `true` / `false` | `false` |
 | `logging.file_level` | `error` / `warn` / `info` / `debug` / `trace` (case-insensitive) | `info` |
-| `language` | `system` or a shipped BCP-47 tag (`cs`, `de`, `el`, `en`, `es`, `fr`, `id`, `it`, `nl`, `pl`, `pt`, `ru`, `tr`, `uk`, `vi`; a regional tag such as `de-AT` or `pt-BR` resolves to its language; case-insensitive) | `system` |
+| `language` | `system` or a shipped BCP-47 tag (`cs`, `de`, `el`, `en`, `es`, `fr`, `id`, `it`, `ja`, `nl`, `pl`, `pt`, `ru`, `tr`, `uk`, `vi`; a regional tag such as `de-AT`, `ja-JP` or `pt-BR` resolves to its language; case-insensitive) | `system` |
 
 These ranges are shared with, but enforced differently by, the settings window (§14): the
 loader above *substitutes the default* for an out-of-range value (a repair policy for
@@ -664,7 +664,7 @@ unattended startup), while the dialog *clamps to the nearest bound* on focus los
 policy for a user mid-edit). Same never-fatal spirit, deliberately different mechanism — don't
 "fix" one to match the other.
 
-`language` is validated strictly: a well-formed but unshipped tag (`ja`) is reported like a
+`language` is validated strictly: a well-formed but unshipped tag (`th`) is reported like a
 typo and replaced by `system`, never silently shown in English.
 
 Two spinner ranges deliberately do *not* match the table, and the mismatch is the point: in
@@ -2163,9 +2163,11 @@ A `SettingChange::Language` re-resolves and, **only if the resolved language cha
 
 The "already running" box precedes config loading and uses the OS language directly; a fixed choice that differs from the OS does not reach that one box, by design, because a second instance must not read a file the first may be saving.
 
-**The face of translated text.** Which font a language's text is drawn in is decided by one function, `ui_face` in `platform/windows/font.rs`: a language in, a face name out. Three consumers ask it instead of naming a font themselves — the settings window's two fonts, the text measurer behind its layout planner, and the OSD error row — so the layout gates and the OSD width test measure every language in the face it is drawn in. Every shipped language answers Segoe UI today; the function is the one place where a language whose script Segoe UI does not cover names the font Windows uses for its own interface in that language. It sits in the platform layer, not in `core/i18n`, because a face name is a Windows fact and the answer depends on what the machine has installed.
+**The face of translated text.** Which font a language's text is drawn in is decided by one function, `ui_face` in `platform/windows/font.rs`: a language in, a face name out. Three consumers ask it instead of naming a font themselves — the settings window's two fonts, the text measurer behind its layout planner, and the OSD error row — so the layout gates and the OSD width test measure every language in the face it is drawn in. Japanese answers Yu Gothic UI and every other shipped language Segoe UI; the function is the one place where a language whose script Segoe UI does not cover names the font Windows uses for its own interface in that language. It sits in the platform layer, not in `core/i18n`, because a face name is a Windows fact and the answer depends on what the machine has installed.
 
 GDI never reports a missing face: it draws the request in a substitute (Arial, measured on a Windows 11 without the face asked for), and a layout measured for one face would then be drawn in another. A language's face is therefore confirmed before it is handed out, and replaced by Segoe UI with a logged warning when the confirmation fails; Segoe UI is the fallback because it carries the system's font-link chain, so text it has no glyphs for is still drawn. The confirmation reads the family names in the realised font's own OpenType `name` table and looks for the requested name among them. It deliberately does not compare `GetTextFaceW`'s answer: on a Windows whose locale matches the font, that call returns the font's localised name (Malgun Gothic's table also names it 맑은 고딕), which a string comparison would take for a substitute on exactly the machines the face is meant for. The answer is resolved once per language and process; only a check GDI could not run at all (no device context, no font) is not kept, so that a passing shortage is not recorded as a missing font. A test asserts that every shipped language's face is realised as requested on the machine running the tests, so a CI runner without a font fails loudly instead of letting the gates measure a substitute.
+
+Two further tests guard a language drawn in a face of its own, whose script the maintainer may not read. Every character of its table must have a glyph in that face, so none of its text is drawn by font linking in a second font. And every character its table adds to the English one must be encodable in the language's legacy Windows code page (Shift-JIS for Japanese): Chinese and Japanese share most code points, and a character in its Chinese-only form renders and reads plausibly to anyone who knows neither script, but has no encoding in Shift-JIS. The characters the English table already uses (`⚠`, `•`, `·`, `—`, `…`) are shared by every table and are not asked about. The first test covers every language whose face is not Segoe UI by itself; the second takes each language's code page from `legacy_code_page` in `platform/windows/font.rs`, and a test requires one for every language with a face of its own.
 
 The OSD's percentage figures and emoji icons keep fixed faces (Segoe UI, Segoe UI Emoji): they are never translated, and their metrics feed the OSD's fixed geometry. The tray menu, the tooltip, the title bar and message boxes are drawn by Windows in the system's own font and are not affected.
 
@@ -2175,6 +2177,10 @@ The OSD's percentage figures and emoji icons keep fixed faces (Segoe UI, Segoe U
 `native_name()`, insert it into `Lang::ALL` in native-name order (a test enforces the order),
 give it an arm in `strings()` and a face in `platform/windows/font.rs` (the match there has no
 catch-all, so the compiler asks for one), and put its table in `src/core/i18n/<tag>.rs`. The
+face is Segoe UI for any language whose script Segoe UI covers. For one it does not, it is the
+font Windows draws its own interface in for that language; the language then also gets its
+legacy code page in `legacy_code_page` in the same file's tests (a test asks for one), and CI has to have the font
+(the realised-face test fails on a runner without it; install it in the workflow if so). The
 compiler lists every field until the table is complete. The file's header records the variant, a glossary of
 the core terms, the key-name convention and its source, typography rules and the style
 reference, so a later correction can see why a word was chosen. A field that deliberately equals
@@ -2574,7 +2580,7 @@ The controller's own logic (every `SettingChanged` variant, debounced save timin
 - With the window open in German, hover the tray icon: tooltip German; open the menu: German rows with `Strg+Umschalt+Nach-Oben`.
 - Restore Defaults with a fixed English choice on a German OS: the window relabels to German after the values reset.
 - Start a second instance: the "already running" box is in the OS language regardless of the config's choice.
-- Hand-edit `"language": "ja"`, restart: the log shows the `Unparseable` repair, the UI follows the OS.
+- Hand-edit `"language": "th"`, restart: the log shows the `Unparseable` repair, the UI follows the OS.
 - Cycle Settings → Language through every language. For each: no label shows a hollow box for a missing glyph, and no diacritic is clipped at the top of its control (Vietnamese has the tallest stacks); click a hotkey field, press Shift+F5, and read the rejection on the status line in full; press Esc; open the tray menu; click Restore defaults and answer Cancel. Where the OSD error row can be provoked (a monitor that refuses DDC/CI), check it too in each language for clipped diacritics (Vietnamese) and complete Cyrillic and Greek text (Russian, Ukrainian, Greek). Note any text that ends in an ellipsis or is cut.
 - Click a hotkey field, press Shift+F5 to show its rejection, then switch Settings → Language before it clears: the rejection reappears in the new language — never left showing the language it was first shown in.
 - Note any German label that still truncates: with the measured layout described in §14 in place, truncation here points at a bug in the planner or in one of `CONTROLS`' authored floors, not at a width that needs enlarging by hand.

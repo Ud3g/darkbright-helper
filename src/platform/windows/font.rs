@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateFontIndirectW, DEFAULT_CHARSET, DeleteDC, DeleteObject, GDI_ERROR,
-    GetFontData, LOGFONTW, SelectObject,
+    GetFontData, HDC, LOGFONTW, SelectObject,
 };
 
 use crate::core::i18n::Lang;
@@ -24,6 +24,9 @@ use crate::core::i18n::Lang;
 /// carries the system's font-link chain, so text it has no glyphs for is
 /// still drawn, in whatever font Windows links for it.
 const SEGOE_UI: &str = "Segoe UI";
+
+/// The face Japanese Windows draws its own interface in.
+const YU_GOTHIC_UI: &str = "Yu Gothic UI";
 
 /// The face `lang`'s text is drawn in: its own if this machine draws a
 /// request for it in that face, [`SEGOE_UI`] otherwise.
@@ -65,6 +68,7 @@ const fn preferred_face(lang: Lang) -> &'static str {
         | Lang::Czech
         | Lang::Greek
         | Lang::Ukrainian => SEGOE_UI,
+        Lang::Japanese => YU_GOTHIC_UI,
     }
 }
 
@@ -114,16 +118,41 @@ fn realised_name_table(face: &str) -> Option<Vec<u8>> {
     /// `GetFontData` takes a table tag as the four bytes in file order.
     const NAME_TABLE: u32 = u32::from_le_bytes(*b"name");
 
+    with_realised_font(face, |dc| {
+        // SAFETY: `dc` holds a selected font for the whole closure.
+        // `GetFontData` is first asked for the table's size and then given a
+        // buffer of exactly that many bytes together with that length, so it
+        // writes nothing past `table`.
+        unsafe {
+            let size = GetFontData(dc, NAME_TABLE, 0, None, 0);
+            let mut table = match usize::try_from(size) {
+                Ok(len) if size != GDI_ERROR.cast_unsigned() => vec![0u8; len],
+                _ => Vec::new(),
+            };
+            if !table.is_empty() {
+                let read = GetFontData(dc, NAME_TABLE, 0, Some(table.as_mut_ptr().cast()), size);
+                if read != size {
+                    table.clear();
+                }
+            }
+            table
+        }
+    })
+}
+
+/// Runs `query` on a memory device context with the font GDI realises for a
+/// request of `face` at the default size selected into it. `None` if the
+/// device context or the font could not be created.
+fn with_realised_font<T>(face: &str, query: impl FnOnce(HDC) -> T) -> Option<T> {
     let logfont = LOGFONTW {
         lfCharSet: DEFAULT_CHARSET,
         lfFaceName: logfont_face(face),
         ..Default::default()
     };
-    // SAFETY: the DC and the font are created here, used only here, and
-    // released on every path out of the block; the font is deselected before
-    // it is deleted, which GDI requires. `GetFontData` is first asked for the
-    // table's size and then given a buffer of exactly that many bytes
-    // together with that length, so it writes nothing past `table`.
+    // SAFETY: the DC and the font are created here, lent to `query` only for
+    // the duration of the call, and released on every return path (a panic in
+    // `query` leaks them, which is safe);
+    // the font is deselected before it is deleted, which GDI requires.
     unsafe {
         let dc = CreateCompatibleDC(None);
         if dc.is_invalid() {
@@ -135,23 +164,11 @@ fn realised_name_table(face: &str) -> Option<Vec<u8>> {
             return None;
         }
         let previous = SelectObject(dc, font.into());
-
-        let size = GetFontData(dc, NAME_TABLE, 0, None, 0);
-        let mut table = match usize::try_from(size) {
-            Ok(len) if size != GDI_ERROR.cast_unsigned() => vec![0u8; len],
-            _ => Vec::new(),
-        };
-        if !table.is_empty() {
-            let read = GetFontData(dc, NAME_TABLE, 0, Some(table.as_mut_ptr().cast()), size);
-            if read != size {
-                table.clear();
-            }
-        }
-
+        let answer = query(dc);
         SelectObject(dc, previous);
         let _ = DeleteObject(font.into());
         let _ = DeleteDC(dc);
-        Some(table)
+        Some(answer)
     }
 }
 
@@ -207,12 +224,21 @@ pub(super) fn logfont_face(face: &str) -> [u16; 32] {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::Globalization::{WC_NO_BEST_FIT_CHARS, WideCharToMultiByte};
+    use windows::Win32::Graphics::Gdi::{GGI_MARK_NONEXISTING_GLYPHS, GetGlyphIndicesW};
+    use windows::core::{BOOL, PCSTR, PCWSTR};
+
     use super::*;
+    use crate::core::i18n::{every_field, strings};
 
     #[test]
-    fn every_shipped_language_is_drawn_in_segoe_ui() {
+    fn each_language_is_drawn_in_the_face_windows_uses_for_it() {
         for &lang in Lang::ALL {
-            assert_eq!(ui_face(lang), "Segoe UI", "{}", lang.tag());
+            let expected = match lang {
+                Lang::Japanese => "Yu Gothic UI",
+                _ => "Segoe UI",
+            };
+            assert_eq!(ui_face(lang), expected, "{}", lang.tag());
         }
     }
 
@@ -250,6 +276,205 @@ mod tests {
     fn a_substitute_is_not_taken_for_the_face_that_was_asked_for() {
         assert_eq!(is_realised("Tahoma"), Some(true));
         assert_eq!(is_realised("No Such Face 7f3a91"), Some(false));
+    }
+
+    /// Characters of `text` the font GDI realises for `face` has no glyph
+    /// for, in order of first appearance. Control characters (the line
+    /// breaks of a message box) are never drawn, so they are not asked about.
+    fn characters_without_a_glyph(face: &str, text: &str) -> Vec<char> {
+        let mut distinct: Vec<char> = Vec::new();
+        for c in text.chars().filter(|c| !c.is_control()) {
+            if !distinct.contains(&c) {
+                distinct.push(c);
+            }
+        }
+        with_realised_font(face, |dc| {
+            distinct
+                .into_iter()
+                .filter(|&c| {
+                    let mut units = [0u16; 2];
+                    let units = c.encode_utf16(&mut units);
+                    let mut glyphs = [0u16; 2];
+                    // SAFETY: `glyphs` holds as many entries as `units` has
+                    // UTF-16 units, which is the count `GetGlyphIndicesW`
+                    // is given and fills.
+                    let written = unsafe {
+                        GetGlyphIndicesW(
+                            dc,
+                            PCWSTR(units.as_ptr()),
+                            i32::try_from(units.len()).expect("one character"),
+                            glyphs.as_mut_ptr(),
+                            GGI_MARK_NONEXISTING_GLYPHS,
+                        )
+                    };
+                    written == GDI_ERROR.cast_unsigned()
+                        || glyphs[..units.len()].contains(&MISSING_GLYPH)
+                })
+                .collect()
+        })
+        .expect("a memory DC and a font can be created")
+    }
+
+    /// The glyph index `GGI_MARK_NONEXISTING_GLYPHS` reports for a missing one.
+    const MISSING_GLYPH: u16 = 0xFFFF;
+
+    #[test]
+    fn the_glyph_probe_tells_a_present_glyph_from_a_missing_one() {
+        assert_eq!(characters_without_a_glyph("Segoe UI", "Abc"), []);
+        assert_eq!(
+            characters_without_a_glyph("Segoe UI", "A日本"),
+            ['日', '本']
+        );
+    }
+
+    /// Every string of `lang`'s table, one after the other.
+    fn table_text(lang: Lang) -> String {
+        every_field(strings(lang))
+            .into_iter()
+            .map(|(_, value)| value)
+            .collect()
+    }
+
+    /// A language drawn in a face of its own gets none of its text from
+    /// font linking: a character that face lacks would be drawn in whatever
+    /// font Windows links for it, in another weight and design, which is the
+    /// mixed-font line the face was chosen to avoid. Every language whose
+    /// face is not Segoe UI is checked, so a new one is covered by its entry
+    /// in `preferred_face`.
+    #[test]
+    fn every_character_of_a_table_drawn_in_its_own_face_has_a_glyph_there() {
+        let mut failures = Vec::new();
+        for &lang in Lang::ALL {
+            let face = preferred_face(lang);
+            if face == SEGOE_UI {
+                continue;
+            }
+            let missing = characters_without_a_glyph(face, &table_text(lang));
+            if !missing.is_empty() {
+                failures.push(format!("{} in {face}: {missing:?}", lang.tag()));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
+    /// Characters of `text` the Windows code page `code_page` cannot encode,
+    /// in order of first appearance; a best-fit substitute counts as not
+    /// encodable.
+    fn characters_outside_code_page(code_page: u32, text: &str) -> Vec<char> {
+        let mut outside: Vec<char> = Vec::new();
+        for c in text.chars() {
+            if outside.contains(&c) {
+                continue;
+            }
+            let mut units = [0u16; 2];
+            let units = c.encode_utf16(&mut units);
+            let mut bytes = [0u8; 8];
+            let mut used_default = BOOL(0);
+            // SAFETY: `used_default` outlives the call, which writes one
+            // `BOOL` through the pointer and nothing else.
+            let written = unsafe {
+                WideCharToMultiByte(
+                    code_page,
+                    WC_NO_BEST_FIT_CHARS,
+                    units,
+                    Some(&mut bytes),
+                    PCSTR::null(),
+                    Some(&raw mut used_default),
+                )
+            };
+            if written == 0 || used_default.as_bool() {
+                outside.push(c);
+            }
+        }
+        outside
+    }
+
+    /// A Windows code page and the name a failure message gives it.
+    struct CodePage {
+        id: u32,
+        name: &'static str,
+    }
+
+    /// The legacy code page that sets `lang`'s script apart from the scripts
+    /// it shares code points with, if it has one. Japanese and Chinese share
+    /// most code points, so a character from the wrong script still renders
+    /// and reads plausibly to someone who knows neither; but a Chinese-only
+    /// character form has no place in Shift-JIS, and the reverse holds for
+    /// the Chinese code pages. The `match` has no wildcard arm, so a new
+    /// language fails to compile here until it is given an answer.
+    fn legacy_code_page(lang: Lang) -> Option<CodePage> {
+        match lang {
+            Lang::Japanese => Some(CodePage {
+                id: 932,
+                name: "Shift-JIS",
+            }),
+            Lang::English
+            | Lang::German
+            | Lang::French
+            | Lang::Portuguese
+            | Lang::Spanish
+            | Lang::Indonesian
+            | Lang::Russian
+            | Lang::Turkish
+            | Lang::Vietnamese
+            | Lang::Italian
+            | Lang::Dutch
+            | Lang::Polish
+            | Lang::Czech
+            | Lang::Greek
+            | Lang::Ukrainian => None,
+        }
+    }
+
+    /// A language gets a face of its own because Segoe UI does not cover its
+    /// script, which is exactly the case in which a character from a
+    /// neighbouring script can slip in unseen.
+    #[test]
+    fn every_language_drawn_in_its_own_face_has_a_legacy_code_page() {
+        for &lang in Lang::ALL {
+            if preferred_face(lang) != SEGOE_UI {
+                assert!(legacy_code_page(lang).is_some(), "{}", lang.tag());
+            }
+        }
+    }
+
+    #[test]
+    fn the_code_page_probe_flags_characters_from_another_script() {
+        // Kanji, kana and full-width punctuation are Shift-JIS.
+        assert_eq!(
+            characters_outside_code_page(932, "明るさの設定、キー。"),
+            []
+        );
+        // The same word in Simplified Chinese: 设 has no Shift-JIS encoding.
+        assert_eq!(characters_outside_code_page(932, "设定"), ['设']);
+        // Hangul has none either.
+        assert_eq!(characters_outside_code_page(932, "설정"), ['설', '정']);
+    }
+
+    /// Every character a table adds to the English one belongs to its own
+    /// script: a test the maintainer cannot replace by reading the text. The
+    /// characters English already uses (Latin letters, `⚠`, `•`, `·`, `—`,
+    /// `…`) are shared by every table by contract, and several of them have
+    /// no legacy encoding, so they are not asked about.
+    #[test]
+    fn every_character_a_table_adds_to_english_is_in_its_languages_code_page() {
+        let english = table_text(Lang::English);
+        let mut failures = Vec::new();
+        for (lang, code_page) in Lang::ALL
+            .iter()
+            .filter_map(|&lang| legacy_code_page(lang).map(|page| (lang, page)))
+        {
+            let CodePage { id, name } = code_page;
+            let own: String = table_text(lang)
+                .chars()
+                .filter(|&c| !english.contains(c))
+                .collect();
+            let outside = characters_outside_code_page(id, &own);
+            if !outside.is_empty() {
+                failures.push(format!("{} outside {name}: {outside:?}", lang.tag()));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
     }
 
     #[test]

@@ -544,9 +544,9 @@ the clock, which is why the watchdog and refresh timing tests are deterministic.
 
 ### On the Windows side, test the pure helpers
 
-Thirteen of the `platform/windows/` files have tests, and most of them test only pure
+Twenty of the `platform/windows/` files have tests, and most of them test only pure
 helpers — parsing, formatting, layout arithmetic. What is never tested is a window on screen, a
-real device, or a theme. Five files go further than pure helpers, deliberately, and they are
+real device, or a theme. Six files go further than pure helpers, deliberately, and they are
 the whole list:
 
 - `power.rs` calls `power_wnd_proc` directly to prove resume events reach the main thread.
@@ -558,6 +558,11 @@ the whole list:
 - `ddc_worker.rs` starts real OS threads through `DdcSupervisor::spawn`, because the thing
   under test is the respawn budget and a fake supervisor would only be testing `RespawnGate`,
   which `core/reconcile.rs` already covers directly.
+- `font.rs` realises fonts in a memory device context and asks them which faces they are,
+  which characters they have glyphs for, and which characters a code page encodes, because
+  the answer is a fact about the fonts installed on the machine the layout gates run on;
+  nothing is drawn. The layout gates and the OSD width test measure text the same way,
+  through `settings/measure.rs` and `osd_render.rs`.
 - `settings/window.rs` creates a real `SysLink` in a host window that is never shown and
   sends it the messages a click produces and, through `IsDialogMessageW`, the ones a key
   press produces, because the footer link's handling is only right or wrong in terms of what

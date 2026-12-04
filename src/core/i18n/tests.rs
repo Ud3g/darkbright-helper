@@ -1,6 +1,6 @@
 use super::{
     ENGLISH, HotkeyStatusKey, Lang, LanguageSetting, SYSTEM_LANGUAGE, Strings, TextKey,
-    hotkey_status_text, strings,
+    every_field, hotkey_status_text, strings,
 };
 
 /// `Lang::index` panics on a variant missing from [`Lang::ALL`], and it
@@ -25,6 +25,7 @@ fn every_language_variant_appears_in_all() {
         Lang::Czech,
         Lang::Greek,
         Lang::Ukrainian,
+        Lang::Japanese,
     ] {
         let listed = match lang {
             Lang::English => Lang::ALL.contains(&Lang::English),
@@ -42,6 +43,7 @@ fn every_language_variant_appears_in_all() {
             Lang::Czech => Lang::ALL.contains(&Lang::Czech),
             Lang::Greek => Lang::ALL.contains(&Lang::Greek),
             Lang::Ukrainian => Lang::ALL.contains(&Lang::Ukrainian),
+            Lang::Japanese => Lang::ALL.contains(&Lang::Japanese),
         };
         assert!(listed, "{lang:?} is missing from Lang::ALL");
     }
@@ -57,107 +59,6 @@ fn every_language_tag_is_unique_and_lowercase() {
         assert!(!seen.contains(&tag), "duplicate tag {tag}");
         seen.push(tag);
     }
-}
-
-/// Every field of the table, paired with its name.
-///
-/// The destructuring binding carries no rest pattern, so a field added to
-/// [`Strings`] without an entry here is a compile error (`E0027`) rather
-/// than something a reviewer has to catch. The pattern is packed several
-/// names to a line, and the function is exempt from rustfmt, because one
-/// name per line puts it past the line-count lint.
-#[rustfmt::skip]
-fn every_field(s: &Strings) -> impl IntoIterator<Item = (&'static str, &'static str)> {
-    let Strings {
-        osd_ddc_error, tray_tip_ddc_unavailable, tray_tip_monitor_unresponsive,
-        tray_tip_hotkeys_stopped, tray_tip_hotkey_change_failed, tray_tip_file_logging_off,
-        tray_warn_ddc_unavailable, tray_warn_monitor_unresponsive, tray_warn_hotkeys_stopped,
-        tray_warn_hotkey_change_failed, tray_warn_file_logging_failed, tray_usage_heading,
-        tray_usage_brighter, tray_usage_dimmer, tray_menu_settings, tray_menu_share_feedback,
-        tray_menu_open_log_folder,
-        tray_menu_quit_fmt, key_mod_ctrl, key_mod_alt, key_mod_shift, key_mod_win,
-        key_separator, key_up, key_down, key_left, key_right, key_page_up, key_page_down,
-        key_home, key_end, key_insert, key_delete, key_space, key_tab, key_enter, key_escape,
-        key_backspace, header_general, label_language, language_system_default, autostart,
-        label_step, unit_percent_step, header_hotkeys,
-        label_hotkey_up, label_hotkey_down, intercept, hint_intercept, header_osd,
-        label_timeout, unit_milliseconds, label_opacity, unit_percent_opacity, header_advanced,
-        resync_check, unit_seconds_resync, inactivity_check, unit_seconds_inactivity, log_check,
-        label_log_level, log_level_error, log_level_warn, log_level_info, log_level_debug,
-        log_level_trace, hint_logging, footer_links, button_restore_defaults, button_close,
-        window_title, capture_prompt, capture_reject_no_modifier, capture_reject_unnameable_key,
-        capture_reject_duplicate, hotkey_status_unreachable, hotkey_status_no_response,
-        hotkey_status_unknown_error, hotkey_status_restore_also_failed_fmt,
-        hotkey_notice_interception_unavailable, msgbox_already_running,
-        msgbox_title_startup_error, msgbox_title_hotkey_error, msgbox_title_autostart,
-        msgbox_title_restore_defaults, msgbox_startup_failed_lead, msgbox_thread_spawn_advice,
-        msgbox_hotkey_failed_lead, msgbox_hotkey_advice_fmt, msgbox_autostart_failed_fmt,
-        msgbox_restore_defaults_question, msgbox_config_file_fallback,
-    } = *s;
-    [
-        ("osd_ddc_error", osd_ddc_error),
-        ("tray_tip_ddc_unavailable", tray_tip_ddc_unavailable),
-        ("tray_tip_monitor_unresponsive", tray_tip_monitor_unresponsive),
-        ("tray_tip_hotkeys_stopped", tray_tip_hotkeys_stopped),
-        ("tray_tip_hotkey_change_failed", tray_tip_hotkey_change_failed),
-        ("tray_tip_file_logging_off", tray_tip_file_logging_off),
-        ("tray_warn_ddc_unavailable", tray_warn_ddc_unavailable),
-        ("tray_warn_monitor_unresponsive", tray_warn_monitor_unresponsive),
-        ("tray_warn_hotkeys_stopped", tray_warn_hotkeys_stopped),
-        ("tray_warn_hotkey_change_failed", tray_warn_hotkey_change_failed),
-        ("tray_warn_file_logging_failed", tray_warn_file_logging_failed),
-        ("tray_usage_heading", tray_usage_heading),
-        ("tray_usage_brighter", tray_usage_brighter), ("tray_usage_dimmer", tray_usage_dimmer),
-        ("tray_menu_settings", tray_menu_settings),
-        ("tray_menu_share_feedback", tray_menu_share_feedback),
-        ("tray_menu_open_log_folder", tray_menu_open_log_folder),
-        ("tray_menu_quit_fmt", tray_menu_quit_fmt), ("key_mod_ctrl", key_mod_ctrl),
-        ("key_mod_alt", key_mod_alt), ("key_mod_shift", key_mod_shift),
-        ("key_mod_win", key_mod_win), ("key_separator", key_separator),
-        ("key_up", key_up), ("key_down", key_down), ("key_left", key_left),
-        ("key_right", key_right), ("key_page_up", key_page_up), ("key_page_down", key_page_down),
-        ("key_home", key_home), ("key_end", key_end), ("key_insert", key_insert),
-        ("key_delete", key_delete), ("key_space", key_space), ("key_tab", key_tab),
-        ("key_enter", key_enter), ("key_escape", key_escape), ("key_backspace", key_backspace),
-        ("header_general", header_general), ("label_language", label_language),
-        ("language_system_default", language_system_default),
-        ("autostart", autostart),
-        ("label_step", label_step), ("unit_percent_step", unit_percent_step),
-        ("header_hotkeys", header_hotkeys), ("label_hotkey_up", label_hotkey_up),
-        ("label_hotkey_down", label_hotkey_down), ("intercept", intercept),
-        ("hint_intercept", hint_intercept), ("header_osd", header_osd),
-        ("label_timeout", label_timeout), ("unit_milliseconds", unit_milliseconds),
-        ("label_opacity", label_opacity), ("unit_percent_opacity", unit_percent_opacity),
-        ("header_advanced", header_advanced), ("resync_check", resync_check),
-        ("unit_seconds_resync", unit_seconds_resync), ("inactivity_check", inactivity_check),
-        ("unit_seconds_inactivity", unit_seconds_inactivity), ("log_check", log_check),
-        ("label_log_level", label_log_level), ("log_level_error", log_level_error),
-        ("log_level_warn", log_level_warn), ("log_level_info", log_level_info),
-        ("log_level_debug", log_level_debug), ("log_level_trace", log_level_trace),
-        ("hint_logging", hint_logging), ("footer_links", footer_links),
-        ("button_restore_defaults", button_restore_defaults), ("button_close", button_close),
-        ("window_title", window_title), ("capture_prompt", capture_prompt),
-        ("capture_reject_no_modifier", capture_reject_no_modifier),
-        ("capture_reject_unnameable_key", capture_reject_unnameable_key),
-        ("capture_reject_duplicate", capture_reject_duplicate),
-        ("hotkey_status_unreachable", hotkey_status_unreachable),
-        ("hotkey_status_no_response", hotkey_status_no_response),
-        ("hotkey_status_unknown_error", hotkey_status_unknown_error),
-        ("hotkey_status_restore_also_failed_fmt", hotkey_status_restore_also_failed_fmt),
-        ("hotkey_notice_interception_unavailable", hotkey_notice_interception_unavailable),
-        ("msgbox_already_running", msgbox_already_running),
-        ("msgbox_title_startup_error", msgbox_title_startup_error),
-        ("msgbox_title_hotkey_error", msgbox_title_hotkey_error),
-        ("msgbox_title_autostart", msgbox_title_autostart),
-        ("msgbox_title_restore_defaults", msgbox_title_restore_defaults),
-        ("msgbox_startup_failed_lead", msgbox_startup_failed_lead),
-        ("msgbox_thread_spawn_advice", msgbox_thread_spawn_advice),
-        ("msgbox_hotkey_failed_lead", msgbox_hotkey_failed_lead),
-        ("msgbox_hotkey_advice_fmt", msgbox_hotkey_advice_fmt),
-        ("msgbox_autostart_failed_fmt", msgbox_autostart_failed_fmt),
-        ("msgbox_restore_defaults_question", msgbox_restore_defaults_question),
-        ("msgbox_config_file_fallback", msgbox_config_file_fallback),
-    ]
 }
 
 #[test]
@@ -310,6 +211,7 @@ fn each_language_has_its_tag_and_native_name() {
         (Lang::Czech, "cs", "Čeština"),
         (Lang::Greek, "el", "Ελληνικά"),
         (Lang::Ukrainian, "uk", "Українська"),
+        (Lang::Japanese, "ja", "日本語"),
     ] {
         assert_eq!(lang.tag(), tag);
         assert_eq!(lang.native_name(), name);
@@ -578,6 +480,29 @@ const UKRAINIAN_SAME_AS_ENGLISH: &[&str] = &[
     "unit_percent_opacity",
 ];
 
+// Japanese keeps the English key names in the spelling Microsoft's Japanese
+// style guide gives them in shortcut labels. The arrows (arrow symbols),
+// `Esc` and `BackSpace` are spelled differently from English and so are not
+// listed.
+const JAPANESE_SAME_AS_ENGLISH: &[&str] = &[
+    "key_mod_ctrl",
+    "key_mod_alt",
+    "key_mod_shift",
+    "key_mod_win",
+    "key_separator",
+    "key_page_up",
+    "key_page_down",
+    "key_home",
+    "key_end",
+    "key_insert",
+    "key_delete",
+    "key_space",
+    "key_tab",
+    "key_enter",
+    "unit_percent_step",
+    "unit_percent_opacity",
+];
+
 /// Fields a language deliberately leaves identical to English. A field that
 /// matches English without being listed here is most likely one nobody
 /// translated. The `match` has no wildcard arm, so a new language fails to
@@ -599,6 +524,7 @@ fn same_as_english(lang: Lang) -> &'static [&'static str] {
         Lang::Czech => CZECH_SAME_AS_ENGLISH,
         Lang::Greek => GREEK_SAME_AS_ENGLISH,
         Lang::Ukrainian => UKRAINIAN_SAME_AS_ENGLISH,
+        Lang::Japanese => JAPANESE_SAME_AS_ENGLISH,
     }
 }
 
@@ -698,7 +624,9 @@ fn lookup_matches_whole_tags_case_insensitively() {
     assert_eq!(Lang::lookup("de"), Some(Lang::German));
     assert_eq!(Lang::lookup("DE"), Some(Lang::German));
     assert_eq!(Lang::lookup("en"), Some(Lang::English));
-    assert_eq!(Lang::lookup("ja"), None);
+    assert_eq!(Lang::lookup("ja"), Some(Lang::Japanese));
+    assert_eq!(Lang::lookup("JA"), Some(Lang::Japanese));
+    assert_eq!(Lang::lookup("th"), None);
     assert_eq!(Lang::lookup(""), None);
 }
 
@@ -707,7 +635,8 @@ fn lookup_truncates_subtags_from_the_right() {
     assert_eq!(Lang::lookup("de-AT"), Some(Lang::German));
     assert_eq!(Lang::lookup("de-AT-1901"), Some(Lang::German));
     assert_eq!(Lang::lookup("en-GB"), Some(Lang::English));
-    assert_eq!(Lang::lookup("ja-JP"), None);
+    assert_eq!(Lang::lookup("ja-JP"), Some(Lang::Japanese));
+    assert_eq!(Lang::lookup("th-TH"), None);
     // Every pt-* tag resolves to the one shipped Portuguese table (Brazilian
     // Portuguese), pt-PT included — see `Lang::Portuguese`'s doc comment.
     assert_eq!(Lang::lookup("pt-PT"), Some(Lang::Portuguese));
@@ -726,12 +655,16 @@ fn lookup_drops_a_singleton_left_trailing_by_truncation() {
 #[test]
 fn from_preferences_takes_the_first_shipped_language() {
     let prefs = |tags: &[&str]| tags.iter().map(|t| (*t).to_string()).collect::<Vec<_>>();
-    assert_eq!(Lang::from_preferences(&prefs(&["ja", "de"])), Lang::German);
+    assert_eq!(Lang::from_preferences(&prefs(&["th", "de"])), Lang::German);
+    assert_eq!(
+        Lang::from_preferences(&prefs(&["ja-JP", "en-US"])),
+        Lang::Japanese
+    );
     assert_eq!(
         Lang::from_preferences(&prefs(&["de-CH", "en"])),
         Lang::German
     );
-    assert_eq!(Lang::from_preferences(&prefs(&["ja"])), Lang::English);
+    assert_eq!(Lang::from_preferences(&prefs(&["th"])), Lang::English);
     assert_eq!(Lang::from_preferences(&[]), Lang::English);
 }
 
@@ -753,7 +686,11 @@ fn language_setting_parses_system_and_shipped_tags_only() {
         LanguageSetting::parse("de-CH"),
         Some(LanguageSetting::Fixed(Lang::German))
     );
-    assert_eq!(LanguageSetting::parse("ja"), None);
+    assert_eq!(
+        LanguageSetting::parse("ja-JP"),
+        Some(LanguageSetting::Fixed(Lang::Japanese))
+    );
+    assert_eq!(LanguageSetting::parse("th"), None);
     assert_eq!(LanguageSetting::parse("Deutsch"), None);
     assert_eq!(LanguageSetting::parse("de_DE"), None);
     assert_eq!(LanguageSetting::parse(""), None);

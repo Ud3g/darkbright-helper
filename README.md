@@ -130,9 +130,9 @@ Valid ranges and defaults for every field are tabulated in
 [`docs/architecture.md`](docs/architecture.md) §4. An out-of-range value is logged as an
 error and replaced with the default — a bad config never stops the app from starting. The
 interface follows the Windows display language (Czech, Dutch, English, French, German, Greek,
-Indonesian, Italian, Polish, Brazilian Portuguese, Russian, Spanish, Turkish, Ukrainian or
-Vietnamese) and can be pinned to one language in Settings; the `language` field holds that
-choice.
+Indonesian, Italian, Japanese, Polish, Brazilian Portuguese, Russian, Spanish, Turkish,
+Ukrainian or Vietnamese) and can be pinned to one language in Settings; the `language` field
+holds that choice.
 
 ## Logging
 
@@ -270,7 +270,7 @@ What that means in practice:
 - **The commit history says so.** Most commits carry `Co-authored-by` trailers naming the
   model that produced them.
 - **The translations are LLM-generated too.** I checked the German one myself. The other
-  thirteen languages went through a multi-pass LLM review — a translation, a blind
+  fourteen languages went through a multi-pass LLM review — a translation, a blind
   back-translation, an independent review — but no native speaker has read them. If a wording is wrong or clumsy in your language,
   please say so in
   [Discussions](https://github.com/Ud3g/darkbright-helper/discussions/categories/general).
