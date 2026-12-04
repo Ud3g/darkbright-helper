@@ -5,60 +5,26 @@ history lives in the git log.
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-04
+
 ### Added
 
-- The interface is available in Japanese. On a Windows whose display language
-  is Japanese the app starts in it; anyone else can pick 日本語 under Language
-  in the settings. The settings window and the OSD error message are drawn in
-  Yu Gothic UI, the font Windows uses for its own Japanese interface, so every
-  line is in one font. Like the other languages apart from English and German,
-  the translation was produced with LLMs and has not been read by a native
-  speaker; corrections are welcome.
-- The interface is available in Korean. On a Windows whose display language is
-  Korean the app starts in it; anyone else can pick 한국어 under Language in
-  the settings. The settings window and the OSD error message are drawn in
-  Malgun Gothic, the font Windows uses for its own Korean interface. Like
-  Japanese, the translation was produced with LLMs and has not been read by a
-  native speaker; corrections are welcome.
-- The interface is available in Simplified Chinese. On a Windows whose display
-  language is Chinese as written in mainland China or Singapore the app starts
-  in it; anyone else can pick 简体中文 under Language in the settings. The
-  settings window and the OSD error message are drawn in Microsoft YaHei UI.
-  In `config.json` the language is written `zh-Hans`; `zh-CN` is accepted too.
-  Like the other languages apart from English and German, the translation was
-  produced with LLMs and has not been read by a native speaker; corrections
-  are welcome.
-- The interface is available in Traditional Chinese, translated with Taiwan's
-  vocabulary rather than converted from the Simplified text. On a Windows whose
-  display language is Chinese as written in Taiwan, Hong Kong or Macao the app
-  starts in it; anyone else can pick 繁體中文 under Language in the settings.
-  The settings window and the OSD error message are drawn in Microsoft
-  JhengHei UI. In `config.json` the language is written `zh-Hant`; `zh-TW`,
-  `zh-HK` and `zh-MO` are accepted too. Like Simplified Chinese, the
-  translation was produced with LLMs and has not been read by a native
-  speaker; corrections are welcome.
+- Four more interface languages: Japanese, Korean, Simplified and Traditional
+  Chinese (LLM-translated).
 
 ### Changed
 
-- The executable is about a third the size it was: 1.0 MB, down from 3.0 MB. The
-  interface texts had been stored in it several times over, it carried a
-  regular-expression engine for a single logging option, and it is now built
-  for small size rather than raw speed — startup, hotkeys and the settings
-  window measured no slower for it. One thing changes in use: the optional
-  message filter after the slash in `RUST_LOG=<level>/<filter>` is now matched
-  as plain text and no longer takes a regular expression.
+- The executable is a third of its former size, 1.0 MB instead of 3.0 MB,
+  with no noticeable slowdown.
 
 ### Fixed
 
-- The first click on "Open config file" or "Open log folder" in the settings
-  window opens it. Unless the links already had keyboard focus, that click
-  used to do nothing and it took a second one.
-- The focus rectangle on those two links follows the keyboard. "Open config
-  file" had none when reached with Tab, and after Tab and Shift+Tab the
-  rectangle stayed on "Open log folder" while Enter opened the config file.
-- At 150 % display scaling the settings window's section headers and the
-  hotkey status line show their text in full. Their bottom pixel row used to
-  be cut off.
+- "Open config file" and "Open log folder" in the settings window open on
+  the first click.
+- The keyboard focus rectangle on those two links sits on the link that
+  Enter opens.
+- At 150 % display scaling, section headers and the hotkey status line in
+  the settings window are no longer cut off at the bottom.
 
 ## [0.13.0] — 2026-10-17
 
