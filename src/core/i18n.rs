@@ -25,6 +25,7 @@ mod fr;
 mod id;
 mod it;
 mod ja;
+mod ko;
 mod nl;
 mod pl;
 mod pt;
@@ -32,6 +33,8 @@ mod ru;
 mod tr;
 mod uk;
 mod vi;
+mod zh_hans;
+mod zh_hant;
 
 pub(crate) use de::GERMAN;
 pub(crate) use en::ENGLISH;
@@ -73,6 +76,14 @@ pub enum Lang {
     Ukrainian,
     /// Japanese.
     Japanese,
+    /// Korean.
+    Korean,
+    /// Chinese in Simplified characters, as written in mainland China and
+    /// Singapore.
+    SimplifiedChinese,
+    /// Chinese in Traditional characters, with Taiwan's vocabulary; also
+    /// what Hong Kong and Macao resolve to.
+    TraditionalChinese,
 }
 
 impl Lang {
@@ -97,11 +108,16 @@ impl Lang {
         Lang::Russian,
         Lang::Ukrainian,
         Lang::Japanese,
+        Lang::SimplifiedChinese,
+        Lang::TraditionalChinese,
+        Lang::Korean,
     ];
 
     /// The BCP-47 tag identifying this language: what `config.json` stores
     /// for a fixed choice and what locale matching compares against. Always
-    /// lowercase and generic (`de`, never `de-DE`).
+    /// generic (`de`, never `de-DE`) and in BCP-47's canonical casing; a
+    /// Chinese tag names its script (`zh-Hans`), which is what tells
+    /// Chinese readers apart.
     #[must_use]
     pub fn tag(self) -> &'static str {
         match self {
@@ -121,6 +137,9 @@ impl Lang {
             Lang::Greek => "el",
             Lang::Ukrainian => "uk",
             Lang::Japanese => "ja",
+            Lang::Korean => "ko",
+            Lang::SimplifiedChinese => "zh-Hans",
+            Lang::TraditionalChinese => "zh-Hant",
         }
     }
 
@@ -145,6 +164,9 @@ impl Lang {
             Lang::Greek => "Ελληνικά",
             Lang::Ukrainian => "Українська",
             Lang::Japanese => "日本語",
+            Lang::Korean => "한국어",
+            Lang::SimplifiedChinese => "简体中文",
+            Lang::TraditionalChinese => "繁體中文",
         }
     }
 
@@ -173,13 +195,25 @@ impl Lang {
     /// right until something matches. After each removal a trailing
     /// single-character subtag (an extension or private-use singleton) is
     /// removed too. Case-insensitive. `None` when nothing matches.
+    ///
+    /// A Chinese tag without a script subtag is first given the script its
+    /// region implies (see [`implied_chinese_script`]), because truncation
+    /// alone would reduce `zh-CN` and `zh-TW` to the same `zh`.
     #[must_use]
     pub(crate) fn lookup(tag: &str) -> Option<Lang> {
         let lowered = tag.to_ascii_lowercase();
         let mut subtags: Vec<&str> = lowered.split('-').collect();
+        if subtags[0] == "zh"
+            && let Some(script) = implied_chinese_script(&subtags[1..])
+        {
+            subtags.insert(1, script);
+        }
         loop {
             let candidate = subtags.join("-");
-            if let Some(&lang) = Lang::ALL.iter().find(|l| l.tag() == candidate) {
+            if let Some(&lang) = Lang::ALL
+                .iter()
+                .find(|l| l.tag().eq_ignore_ascii_case(&candidate))
+            {
                 return Some(lang);
             }
             subtags.pop()?;
@@ -203,6 +237,29 @@ impl Lang {
             .find_map(|tag| Lang::lookup(tag))
             .unwrap_or(Lang::English)
     }
+}
+
+/// The script a Chinese tag implies when it names none, given the subtags
+/// after `zh` in lowercase: Traditional (`hant`) for Taiwan, Hong Kong and
+/// Macao, Simplified (`hans`) for every other region and for none. `None`
+/// when the tag names its script itself. Subtags from the first singleton
+/// on (extensions, private use) are not looked at.
+fn implied_chinese_script(rest: &[&str]) -> Option<&'static str> {
+    let mut region = None;
+    for &subtag in rest.iter().take_while(|s| s.len() > 1) {
+        let letters = subtag.bytes().all(|b| b.is_ascii_alphabetic());
+        let digits = subtag.bytes().all(|b| b.is_ascii_digit());
+        if letters && subtag.len() == 4 {
+            return None;
+        }
+        if (letters && subtag.len() == 2) || (digits && subtag.len() == 3) {
+            region = region.or(Some(subtag));
+        }
+    }
+    Some(match region {
+        Some("tw" | "hk" | "mo") => "hant",
+        _ => "hans",
+    })
 }
 
 /// The `language` config value that means "follow the OS display language".
@@ -235,7 +292,8 @@ impl LanguageSetting {
     }
 
     /// The value written to the config file: [`SYSTEM_LANGUAGE`] or the
-    /// language's tag. A value read as `de-AT` is written back as `de`.
+    /// language's tag. A value read as `de-AT` is written back as `de`, one
+    /// read as `zh-CN` or `ZH-HANS` as `zh-Hans`.
     #[must_use]
     pub(crate) fn wire(self) -> &'static str {
         match self {
@@ -718,6 +776,9 @@ pub fn strings(lang: Lang) -> &'static Strings {
         Lang::Greek => &el::GREEK,
         Lang::Ukrainian => &uk::UKRAINIAN,
         Lang::Japanese => &ja::JAPANESE,
+        Lang::Korean => &ko::KOREAN,
+        Lang::SimplifiedChinese => &zh_hans::SIMPLIFIED_CHINESE,
+        Lang::TraditionalChinese => &zh_hant::TRADITIONAL_CHINESE,
     }
 }
 

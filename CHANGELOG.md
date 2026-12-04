@@ -14,6 +14,29 @@ history lives in the git log.
   line is in one font. Like the other languages apart from English and German,
   the translation was produced with LLMs and has not been read by a native
   speaker; corrections are welcome.
+- The interface is available in Korean. On a Windows whose display language is
+  Korean the app starts in it; anyone else can pick 한국어 under Language in
+  the settings. The settings window and the OSD error message are drawn in
+  Malgun Gothic, the font Windows uses for its own Korean interface. Like
+  Japanese, the translation was produced with LLMs and has not been read by a
+  native speaker; corrections are welcome.
+- The interface is available in Simplified Chinese. On a Windows whose display
+  language is Chinese as written in mainland China or Singapore the app starts
+  in it; anyone else can pick 简体中文 under Language in the settings. The
+  settings window and the OSD error message are drawn in Microsoft YaHei UI.
+  In `config.json` the language is written `zh-Hans`; `zh-CN` is accepted too.
+  Like the other languages apart from English and German, the translation was
+  produced with LLMs and has not been read by a native speaker; corrections
+  are welcome.
+- The interface is available in Traditional Chinese, translated with Taiwan's
+  vocabulary rather than converted from the Simplified text. On a Windows whose
+  display language is Chinese as written in Taiwan, Hong Kong or Macao the app
+  starts in it; anyone else can pick 繁體中文 under Language in the settings.
+  The settings window and the OSD error message are drawn in Microsoft
+  JhengHei UI. In `config.json` the language is written `zh-Hant`; `zh-TW`,
+  `zh-HK` and `zh-MO` are accepted too. Like Simplified Chinese, the
+  translation was produced with LLMs and has not been read by a native
+  speaker; corrections are welcome.
 
 ### Changed
 

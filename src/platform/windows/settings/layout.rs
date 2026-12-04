@@ -13,9 +13,9 @@ use windows::Win32::UI::Controls::{UDACCEL, UDM_SETACCEL, UDM_SETRANGE32};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     BeginDeferWindowPos, CB_GETITEMHEIGHT, CB_SETITEMHEIGHT, DeferWindowPos, EndDeferWindowPos,
-    GetCursorPos, GetDlgItem, GetWindowRect, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-    SendMessageW, SetWindowPos, WINDOW_EX_STYLE, WINDOW_STYLE, WS_BORDER, WS_CAPTION,
-    WS_EX_TOPMOST, WS_GROUP, WS_SYSMENU, WS_TABSTOP,
+    GetCursorPos, GetDlgItem, GetWindowRect, SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SWP_NOCOPYBITS,
+    SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowPos, WINDOW_EX_STYLE, WINDOW_STYLE, WS_BORDER,
+    WS_CAPTION, WS_EX_TOPMOST, WS_GROUP, WS_SYSMENU, WS_TABSTOP,
 };
 
 use crate::core::i18n::{Lang, TextKey};
@@ -840,6 +840,17 @@ pub(super) fn version_label() -> String {
     format!("v{}", version_string())
 }
 
+/// How [`apply`] places each control, in the batch and in the fallback alike.
+///
+/// `SWP_NOCOPYBITS` makes every moved or resized control repaint whole.
+/// Without it Windows keeps a widened control's old pixels and repaints only
+/// the strip it gained, and a control may have redrawn in a new font before
+/// it gets its new size: a label that wrapped in the old width (the version
+/// line, whose Latin text runs wider in the Chinese and Korean faces) then
+/// shows a gap where the wrapped part should be.
+const PLACE_FLAGS: SET_WINDOW_POS_FLAGS =
+    SET_WINDOW_POS_FLAGS(SWP_NOZORDER.0 | SWP_NOACTIVATE.0 | SWP_NOCOPYBITS.0);
+
 /// Positions every control from `plan`, in one batch.
 ///
 /// `SWP_NOZORDER` on every call is load-bearing rather than a default:
@@ -879,7 +890,7 @@ fn apply_batched(hwnd: HWND, plan: &Plan) -> bool {
                 placed.y,
                 placed.w,
                 placed.h,
-                SWP_NOZORDER | SWP_NOACTIVATE,
+                PLACE_FLAGS,
             )
         } {
             Ok(next) => hdwp = next,
@@ -911,7 +922,7 @@ fn apply_individually(hwnd: HWND, plan: &Plan) {
                 placed.y,
                 placed.w,
                 placed.h,
-                SWP_NOZORDER | SWP_NOACTIVATE,
+                PLACE_FLAGS,
             );
         }
     }
