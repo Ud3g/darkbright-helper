@@ -132,17 +132,39 @@ pub(super) fn is_checkbox(style: u32) -> bool {
     style & BS_TYPEMASK == BS_AUTOCHECKBOX
 }
 
+/// Whether `spec` draws one line of text straight into its own slot, with no
+/// border or inset above and below it — labels, section headers, checkboxes,
+/// the hotkey status line, the footer link row and the version line. Such a
+/// slot has to be at least as tall as its font's line, or the bottom of every
+/// glyph is cut. Edits, spinners, combos, capture fields and pushbuttons draw
+/// inside chrome of their own; the two hints wrap.
+#[must_use]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the layout gate is the only caller; the authored heights are what it checks"
+    )
+)]
+pub(super) fn draws_one_line(spec: &ControlSpec) -> bool {
+    match spec.class {
+        "STATIC" => spec.style != STYLE_SEP && !wraps(spec.id),
+        "SysLink" => true,
+        "BUTTON" => is_checkbox(spec.style),
+        _ => false,
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Control-Specific Style Bits
 // ─────────────────────────────────────────────────────────────────────────────
 // `BUTTON`/`EDIT`/`COMBOBOX`/`STATIC` style bits below are stable, long
 // unchanged Win32 constants (`winuser.h`). Kept as local `u32` literals
 // rather than importing them (most are already reachable, typed `i32`, from
-// the enabled `Win32_UI_WindowsAndMessaging` feature; `SS_LEFT`/
-// `SS_ETCHEDHORZ` live only in `Win32_System_SystemServices`, which nothing
-// else in this crate enables) — this keeps every style bit combined into a
-// `ControlSpec.style: u32` field the same type, with no feature added for
-// three numbers.
+// the enabled `Win32_UI_WindowsAndMessaging` feature; the `SS_*` bits live
+// only in `Win32_System_SystemServices`, which nothing else in this crate
+// enables) — this keeps every style bit combined into a `ControlSpec.style:
+// u32` field the same type, with no feature added for a few numbers.
 
 const BS_AUTOCHECKBOX: u32 = 3;
 const BS_PUSHBUTTON: u32 = 0;
@@ -152,9 +174,13 @@ const ES_NUMBER: u32 = 8192;
 const CBS_DROPDOWNLIST: u32 = 3;
 const CBS_HASSTRINGS: u32 = 512;
 const SS_LEFT: u32 = 0;
+const SS_LEFTNOWORDWRAP: u32 = 12;
 const SS_ETCHEDHORZ: u32 = 16;
 
 const STYLE_LABEL: u32 = SS_LEFT;
+// The slot is taller than one line, so a wrapping style would show the top
+// of a second line under the first; clipping at the right edge shows none.
+const STYLE_STATUS: u32 = SS_LEFTNOWORDWRAP;
 const STYLE_SEP: u32 = SS_ETCHEDHORZ;
 const STYLE_UPDOWN: u32 = 0;
 const STYLE_CHECKBOX: u32 = BS_AUTOCHECKBOX | WS_TABSTOP.0;
@@ -220,7 +246,7 @@ pub(super) const CONTROLS: &[ControlSpec] = &[
         x: 12,
         y: 12,
         w: 376,
-        h: 16,
+        h: 18,
         text: Some(TextKey::HeaderGeneral),
         anchor: Anchor::Stretch,
     },
@@ -326,7 +352,7 @@ pub(super) const CONTROLS: &[ControlSpec] = &[
         x: 12,
         y: 138,
         w: 376,
-        h: 16,
+        h: 18,
         text: Some(TextKey::HeaderHotkeys),
         anchor: Anchor::Stretch,
     },
@@ -414,11 +440,11 @@ pub(super) const CONTROLS: &[ControlSpec] = &[
     ControlSpec {
         id: ID_HK_ERROR,
         class: "STATIC",
-        style: STYLE_LABEL,
+        style: STYLE_STATUS,
         x: 24,
         y: 292,
         w: 340,
-        h: 16,
+        h: 18,
         text: None,
         anchor: Anchor::Stretch,
     },
@@ -430,7 +456,7 @@ pub(super) const CONTROLS: &[ControlSpec] = &[
         x: 12,
         y: 324,
         w: 376,
-        h: 16,
+        h: 18,
         text: Some(TextKey::HeaderOsd),
         anchor: Anchor::Stretch,
     },
@@ -541,7 +567,7 @@ pub(super) const CONTROLS: &[ControlSpec] = &[
         x: 12,
         y: 422,
         w: 376,
-        h: 16,
+        h: 18,
         text: Some(TextKey::HeaderAdvanced),
         anchor: Anchor::Stretch,
     },

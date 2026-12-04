@@ -483,9 +483,10 @@ mod tests {
 
     use super::super::super::hotkey::{ParsedHotkey, key_name};
     use super::super::layout::{
-        ID_CLOSE, ID_HK_DOWN, ID_HK_ERROR, ID_HK_UP, ID_LABEL_HK_UP, ID_LABEL_LOG_LEVEL,
-        ID_LABEL_STEP_UNIT, ID_LANGUAGE, ID_LINK_CONFIG, ID_LOG_CHECK, ID_LOG_LEVEL, ID_RESTORE,
-        ID_SEP_GENERAL, ID_STEP_EDIT, ID_STEP_UPDOWN, is_checkbox,
+        ID_CLOSE, ID_HK_DOWN, ID_HK_ERROR, ID_HK_HINT, ID_HK_UP, ID_LABEL_HK_UP,
+        ID_LABEL_LOG_LEVEL, ID_LABEL_STEP_UNIT, ID_LANGUAGE, ID_LINK_CONFIG, ID_LOG_CHECK,
+        ID_LOG_LEVEL, ID_RESTORE, ID_SEP_GENERAL, ID_STEP_EDIT, ID_STEP_UPDOWN, draws_one_line,
+        is_checkbox,
     };
     use super::super::measure::GdiMeasure;
     use super::super::window::{language_combo_entries, log_level_combo_entries};
@@ -525,6 +526,9 @@ mod tests {
                 (w + width - 1) / width
             };
             lines.max(1) * self.line_height
+        }
+        fn line_height(&mut self, _bold: bool) -> i32 {
+            self.line_height
         }
         fn checkbox_indicator(&mut self) -> i32 {
             self.indicator
@@ -1039,10 +1043,10 @@ mod tests {
 
     #[test]
     fn no_status_line_text_needs_a_second_line_in_any_language_at_any_dpi() {
-        // The status line is one line tall and SS_LEFT wraps, so a message
-        // wider than the line silently loses everything after its first
-        // break. Its text is set at run time, which is why the caption gate
-        // above never sees it.
+        // The status line is one line tall and does not wrap, so a message
+        // wider than the line silently loses everything past its right edge.
+        // Its text is set at run time, which is why the caption gate above
+        // never sees it.
         let mut failures: Vec<String> = Vec::new();
         for (lang, dpi, version) in gate_cases() {
             let mut m = gate_measure(dpi);
@@ -1092,6 +1096,71 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_one_line_rows_are_the_captions_checkboxes_status_link_and_version() {
+        // The rows the line-height gate below holds to a full line, by name,
+        // so a classifier that quietly dropped one would fail here rather
+        // than shrink the gate.
+        for id in [
+            ID_LABEL_HK_UP,
+            ID_LABEL_STEP_UNIT,
+            ID_LABEL_LOG_LEVEL,
+            ID_LOG_CHECK,
+            ID_HK_ERROR,
+            ID_LINK_CONFIG,
+            ID_VERSION,
+        ] {
+            assert!(draws_one_line(spec_of(id)), "{id} draws one line");
+        }
+        let headers: Vec<&ControlSpec> = CONTROLS
+            .iter()
+            .filter(|spec| is_section_header(spec.id))
+            .collect();
+        assert_eq!(headers.len(), 4);
+        assert!(headers.into_iter().all(draws_one_line));
+        // Separators draw no text, the hints wrap, and edits, spinners,
+        // combos, capture fields and pushbuttons draw inside chrome of their
+        // own.
+        for id in [
+            ID_SEP_GENERAL,
+            ID_HK_HINT,
+            ID_STEP_EDIT,
+            ID_STEP_UPDOWN,
+            ID_LANGUAGE,
+            ID_HK_UP,
+            ID_CLOSE,
+        ] {
+            assert!(!draws_one_line(spec_of(id)), "{id} is not a one-line row");
+        }
+    }
+
+    #[test]
+    fn every_one_line_slot_holds_its_fonts_line_height_in_any_language_at_any_dpi() {
+        // A slot shorter than the line its font draws loses the bottom rows
+        // of every glyph — descenders first — and nothing else in the gate
+        // looks at a row's height.
+        let mut failures: Vec<String> = Vec::new();
+        for (lang, dpi, version) in gate_cases() {
+            let mut m = gate_measure(dpi);
+            let plan = plan_layout(lang, dpi, version, &mut m);
+            for spec in CONTROLS.iter().filter(|spec| draws_one_line(spec)) {
+                let placed = *plan.get(spec.id).expect("planned");
+                let needed = m.line_height(is_section_header(spec.id));
+                // A measurer that cannot answer reports 0, which every slot
+                // would hold: that has to fail, not pass.
+                if needed <= 0 || needed > placed.h {
+                    failures.push(format!(
+                        "| {} | {dpi} | {version} | {} | h {} | needs {needed} |",
+                        lang.tag(),
+                        spec.id,
+                        placed.h
+                    ));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
     }
 
     #[test]

@@ -23,6 +23,9 @@ history lives in the git log.
 - The focus rectangle on those two links follows the keyboard. "Open config
   file" had none when reached with Tab, and after Tab and Shift+Tab the
   rectangle stayed on "Open log folder" while Enter opened the config file.
+- At 150 % display scaling the settings window's section headers and the
+  hotkey status line show their text in full. Their bottom pixel row used to
+  be cut off.
 
 ## [0.13.0] — 2026-10-17
 
