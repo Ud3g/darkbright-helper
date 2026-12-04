@@ -90,10 +90,8 @@ pub(super) struct Plan {
     /// The DPI every number above is in, carried so a consumer resizing a
     /// window from this plan cannot pair it with a different one.
     pub(super) dpi: u32,
-    /// Captions the planner broke into lines itself, by control id. The
-    /// window shows these in place of the table's text, so what it draws is
-    /// what was measured. Empty unless [`wraps_only_at_spaces`] holds for
-    /// the language.
+    /// Captions the planner broke into lines itself, by control id; the
+    /// window shows these instead of the table's text.
     pub(super) prewrapped: Vec<(u16, String)>,
 }
 
@@ -138,21 +136,15 @@ fn caption<'a>(spec: &ControlSpec, lang: Lang, version_text: &'a str) -> &'a str
     spec.text.map_or("", |key| strings(lang).get(key))
 }
 
-/// Whether a wrapping hint in `lang` is broken into lines by the planner, at
-/// spaces only, instead of by GDI.
-///
-/// GDI's word break may end a line between any two Hangul syllables, which
-/// cuts Korean words in half; Korean separates words with spaces and keeps
-/// each word whole. Chinese and Japanese break between characters by
-/// convention, and every other language already breaks at spaces in GDI.
+/// Whether the planner breaks `lang`'s hints at spaces itself: GDI would split
+/// Korean words between syllables ("Settings Window" in `docs/architecture.md`).
 fn wraps_only_at_spaces(lang: Lang) -> bool {
     matches!(lang, Lang::Korean)
 }
 
-/// `text` broken at spaces into lines no wider than `width`, joined by
-/// `\r\n`, each line taking as many words as fit. A word wider than `width`
-/// gets a line of its own, where GDI's word break still splits it rather
-/// than let it overflow.
+/// `text` broken greedily at spaces into `\r\n`-joined lines no wider than
+/// `width`. A word wider than `width` gets a line of its own, which GDI then
+/// still splits.
 fn wrap_at_spaces(text: &str, width: i32, m: &mut impl TextMeasure) -> String {
     let mut lines: Vec<String> = Vec::new();
     for word in text.split(' ') {
@@ -167,9 +159,8 @@ fn wrap_at_spaces(text: &str, width: i32, m: &mut impl TextMeasure) -> String {
     lines.join("\r\n")
 }
 
-/// Height a wrapping hint needs at `width`, and the caption the planner
-/// broke into lines for it when `lang` [wraps only at
-/// spaces](wraps_only_at_spaces); `None` leaves the breaking to GDI.
+/// Height a wrapping hint needs at `width`, and its pre-wrapped text if the
+/// planner breaks it itself.
 fn hint_height(
     text: &str,
     lang: Lang,
@@ -862,7 +853,6 @@ mod tests {
         assert_eq!(back, 654, "a later plan must not inherit an earlier growth");
     }
 
-    /// Splits a pre-wrapped caption back into the lines it will be drawn as.
     fn lines_of(text: &str) -> Vec<&str> {
         text.split("\r\n").collect()
     }
@@ -1056,9 +1046,8 @@ mod tests {
 
     #[test]
     fn no_korean_hint_line_ends_inside_a_word_at_any_dpi() {
-        // GDI word-breaks a hint again inside the control, so a pre-wrapped
-        // line only survives if GDI measures it as fitting: then the drawn
-        // height is exactly one line per pre-wrapped line.
+        // The control word-breaks again; one drawn line per pre-wrapped line
+        // means GDI found every line fitting and split none.
         let mut failures: Vec<String> = Vec::new();
         for (lang, dpi, version) in gate_cases().filter(|(lang, ..)| *lang == Lang::Korean) {
             let mut m = gate_measure(dpi, lang);
