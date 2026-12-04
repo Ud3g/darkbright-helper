@@ -863,27 +863,37 @@ fn handle_activate(state: &WindowState, wparam: WPARAM) {
 /// is the new DPI; `lparam` points at Windows' suggested new window rect,
 /// already sized and positioned for that DPI on the target monitor.
 ///
-/// Resizes to the suggested rect, rebuilds both fonts at the new size
-/// ([`rebuild_fonts`]), then [`relayout`] re-measures every caption in the
-/// rebuilt fonts and repositions every control at the new DPI.
+/// A change caught up with after the handler's own resizes is applied with
+/// the rect Windows suggested for it, so the window lands on that monitor.
 fn handle_dpichanged(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
-    // Resizing below can move the window's majority across a monitor
-    // boundary, which sends another WM_DPICHANGED before this one returns.
-    // One level is enough: the nested pass would plan against a size that is
-    // about to change anyway, and the outer pass finishes with the DPI that
-    // actually arrived last.
-    if IN_DPI_CHANGE.with(Cell::get) {
-        return;
-    }
-    let _guard = DpiChangeGuard::enter();
-
-    let dpi = dpi_from_wparam(wparam.0);
-
     let suggested_ptr: *const RECT = std::ptr::with_exposed_provenance(lparam.0.cast_unsigned());
-    // SAFETY: `WM_DPICHANGED` documents `lParam` as a `RECT` with the
-    // suggested new window rect; the sender owns it for the duration of the
-    // message and it is only read here. `as_ref` guards against null.
-    if let Some(suggested) = unsafe { suggested_ptr.as_ref() } {
+    let change = DpiChange {
+        dpi: dpi_from_wparam(wparam.0),
+        // SAFETY: `WM_DPICHANGED` documents `lParam` as a `RECT` with the
+        // suggested new window rect; the sender owns it for the duration of
+        // the message and it is copied out here. `as_ref` guards against null.
+        suggested: unsafe { suggested_ptr.as_ref() }.copied(),
+    };
+    let Some(guard) = DpiChangeGuard::try_enter(change) else {
+        return;
+    };
+    apply_dpi_change(hwnd, change);
+    // One catch-up at most: a window resting on a monitor boundary could
+    // otherwise flip between the two DPIs for good.
+    if let Some(missed) = guard.take_missed(change.dpi) {
+        log::debug!(dpi = change.dpi, missed_dpi = missed.dpi; "Settings window missed a DPI change; laying out again");
+        apply_dpi_change(hwnd, missed);
+        if let Some(still) = guard.take_missed(missed.dpi) {
+            log::warn!(dpi = missed.dpi, missed_dpi = still.dpi; "Settings window DPI still changing; keeping the last layout");
+        }
+    }
+}
+
+/// Moves the window to the rect Windows suggested for `change` and lays it
+/// out for its DPI: fonts ([`rebuild_fonts`]), icons, every control
+/// ([`relayout`]) and the combo's item height.
+fn apply_dpi_change(hwnd: HWND, change: DpiChange) {
+    if let Some(suggested) = change.suggested {
         unsafe {
             let _ = SetWindowPos(
                 hwnd,
@@ -896,7 +906,7 @@ fn handle_dpichanged(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
             );
         }
     }
-
+    let dpi = change.dpi;
     let mut lang = Lang::default();
     with_window_state(|state| {
         state.dpi.set(dpi);
@@ -911,10 +921,8 @@ fn handle_dpichanged(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     });
 
     relayout(hwnd, dpi, lang);
-    // Re-measure and re-apply after the font rebuild above and the reflow
-    // just below it: the combo's system-default item height is font-driven,
-    // so a DPI change (new font, new edit rects) invalidates whatever was
-    // set at creation or the last DPI change.
+    // After the fonts and the reflow: the combo's item height is
+    // font-driven.
     configure_combo_height(hwnd);
 }
 
@@ -982,21 +990,48 @@ fn rebuild_fonts(state: &WindowState, dpi: u32, face: &str) {
     }
 }
 
-thread_local! {
-    /// Whether a `WM_DPICHANGED` is already being handled on this thread;
-    /// see [`handle_dpichanged`] for why one level is the limit.
-    static IN_DPI_CHANGE: Cell<bool> = const { Cell::new(false) };
+/// One `WM_DPICHANGED`: the new DPI and the window rect Windows suggested.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DpiChange {
+    dpi: u32,
+    suggested: Option<RECT>,
 }
 
-/// Holds [`IN_DPI_CHANGE`] for as long as it is alive. A guard rather than a
-/// set/reset pair because the handler has early returns, and a flag left set
-/// would suppress every later DPI change for the window's whole lifetime.
+thread_local! {
+    static IN_DPI_CHANGE: Cell<bool> = const { Cell::new(false) };
+    static DROPPED_DPI_CHANGE: Cell<Option<DpiChange>> = const { Cell::new(None) };
+}
+
+/// Marks a `WM_DPICHANGED` as being handled; one nested inside it is set aside
+/// for [`take_missed`] ("Settings Window" in `docs/architecture.md`). A guard
+/// because a flag left set would swallow every later DPI change.
+///
+/// [`take_missed`]: DpiChangeGuard::take_missed
 struct DpiChangeGuard;
 
 impl DpiChangeGuard {
-    fn enter() -> Self {
+    /// The guard for `change`, or `None` if another change is being handled,
+    /// in which case `change` is kept as the latest one dropped.
+    fn try_enter(change: DpiChange) -> Option<Self> {
+        if IN_DPI_CHANGE.with(Cell::get) {
+            DROPPED_DPI_CHANGE.with(|dropped| dropped.set(Some(change)));
+            return None;
+        }
         IN_DPI_CHANGE.with(|flag| flag.set(true));
-        Self
+        DROPPED_DPI_CHANGE.with(|dropped| dropped.set(None));
+        Some(Self)
+    }
+
+    /// The latest change dropped since the last call, unless it leads back to
+    /// `laid_out`, the DPI the window was just laid out for.
+    #[expect(
+        clippy::unused_self,
+        reason = "only the pass holding the guard may catch up; the state is thread-local"
+    )]
+    fn take_missed(&self, laid_out: u32) -> Option<DpiChange> {
+        DROPPED_DPI_CHANGE
+            .with(Cell::take)
+            .filter(|change| change.dpi != laid_out)
     }
 }
 
@@ -2374,6 +2409,44 @@ mod tests {
 
     use super::super::layout::{ID_OSD_OPACITY_UPDOWN, ID_OSD_TIMEOUT_UPDOWN, ID_STEP_UPDOWN};
     use super::*;
+
+    fn dpi_change(dpi: u32, left: i32) -> DpiChange {
+        DpiChange {
+            dpi,
+            suggested: Some(RECT {
+                left,
+                top: 0,
+                right: left + 400,
+                bottom: 600,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_dpi_change_arriving_during_another_is_caught_up_once_with_its_own_rect() {
+        let guard = DpiChangeGuard::try_enter(dpi_change(144, 0)).expect("first change enters");
+        assert!(DpiChangeGuard::try_enter(dpi_change(96, -500)).is_none());
+        assert!(DpiChangeGuard::try_enter(dpi_change(120, -900)).is_none());
+        // The last one dropped is the window's current state.
+        assert_eq!(guard.take_missed(144), Some(dpi_change(120, -900)));
+        assert_eq!(guard.take_missed(120), None);
+    }
+
+    #[test]
+    fn a_dropped_change_back_to_the_laid_out_dpi_needs_no_pass() {
+        let guard = DpiChangeGuard::try_enter(dpi_change(144, 0)).expect("first change enters");
+        assert!(DpiChangeGuard::try_enter(dpi_change(144, 50)).is_none());
+        assert_eq!(guard.take_missed(144), None);
+    }
+
+    #[test]
+    fn a_finished_dpi_change_lets_the_next_one_in_with_nothing_missed() {
+        let guard = DpiChangeGuard::try_enter(dpi_change(144, 0)).expect("first change enters");
+        assert!(DpiChangeGuard::try_enter(dpi_change(96, 0)).is_none());
+        drop(guard);
+        let next = DpiChangeGuard::try_enter(dpi_change(120, 0)).expect("next change enters");
+        assert_eq!(next.take_missed(120), None);
+    }
 
     #[test]
     fn window_icons_take_the_system_icon_sizes_for_the_windows_dpi() {

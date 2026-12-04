@@ -462,6 +462,7 @@ frequencies: a count is a fact about today that nothing keeps true.
 | `monitors` / `unidentified` | Counts of identified monitors and unidentified displays (hardware report) |
 | `length` | A string's length in bytes (the hardware-report link) |
 | `face` | A font face name, as requested from GDI |
+| `dpi` / `missed_dpi` | A DPI the settings window is laid out for, and one it missed while doing so |
 
 One inconsistency worth resolving on contact rather than propagating: the DDC retry path
 uses `attempt` / `max_attempts` while a few other statements use `attempts`.

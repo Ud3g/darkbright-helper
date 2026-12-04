@@ -2012,12 +2012,19 @@ resizes to Windows' suggested rect, rebuilds both fonts at the new size (see
 (title bar, taskbar button, Alt+Tab) are loaded from the embedded application
 icon at the system icon sizes for the window's DPI, once at creation and again
 on every `WM_DPICHANGED`; a replaced pair is freed only after `WM_SETICON` has
-handed the window the new one. Known unverified: dragging the
-window across two monitors at different DPIs has not been exercised on real
-hardware; `WM_DPICHANGED` has instead been confirmed through a live
-per-monitor scale-factor change on a single monitor, which drives the same
-handler. Placement centres the window on the *work area* (`rcWork`, taskbar
-excluded — the area shell dialogs centre on) of the monitor under the cursor,
+handed the window the new one. A resize inside the handler can move the
+window's majority across a monitor boundary and send a nested
+`WM_DPICHANGED`. The handler sets it aside and, once its own pass is done,
+catches up with the latest one set aside, using that message's DPI and
+suggested rect, unless it leads back to the DPI just laid out. It catches up
+once at most, so a window resting on the boundary cannot flip between two
+DPIs for good; a change still pending after that is logged as a warning and
+waits for the next `WM_DPICHANGED`. Known unverified: dragging the window
+across two monitors at different DPIs, and with it that catch-up, has not
+been exercised on real hardware; `WM_DPICHANGED` has instead been confirmed
+through a live per-monitor scale-factor change on a single monitor, which
+drives the same handler. Placement centres the window on the *work area*
+(`rcWork`, taskbar excluded — the area shell dialogs centre on) of the monitor under the cursor,
 clamped so the top-left corner always stays inside it; the clamp's upper
 bound is itself floored at the work area's origin, because this window is
 tall enough that on a short work area at high DPI (150% on 1920×1080) it can
@@ -2616,7 +2623,7 @@ Uses the same installed-instance swap the other manual procedures in this sectio
 3. With the window open, switch Settings → Language between "Deutsch" and "English" repeatedly.
    **Expected**: the window resizes to fit each language without moving from its current screen position, and no stale pixels from the previous layout remain visible.
 4. Drag the settings window across two monitors set to different DPI scalings, and trigger a further scaling change on one of them while the window straddles the boundary.
-   **Expected** (known, accepted): the new layout applies only on the DPI-change event that follows, not continuously while the window straddles both monitors.
+   **Expected** (known, accepted): the new layout applies only on the DPI-change event that follows, not continuously while the window straddles both monitors. Once the window is still, its layout matches the DPI of the monitor holding most of it, also when that monitor changed during the handler's own resize (#107; with `RUST_LOG=debug` the log shows "Settings window missed a DPI change" when it catches up). Only after the warning "Settings window DPI still changing" may the layout lag until the next DPI change.
 5. Repeat step 1 in German with a release-shaped version string: a build made from a clean checkout of a release tag — no commits ahead of it and no uncommitted changes, so `git describe` reports exactly the tag and `core::version::version_string()` (`src/core/version.rs`, fed by `build.rs`) returns the bare package version rather than the longer `+N.gHASH[.dirty] (dev)` form a development tree produces.
    **Expected**: this is the geometry users actually receive. A development build's longer version string needs more width in German (449px, per §14) than a release string does — wide enough on its own to move the window off its 400px floor — so a pass that only ever exercises a development build would miss that most users see the narrower, floor-width window.
 
