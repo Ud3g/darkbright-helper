@@ -24,10 +24,17 @@ history lives in the git log.
   language is Chinese as written in mainland China or Singapore the app starts
   in it; anyone else can pick 简体中文 under Language in the settings. The
   settings window and the OSD error message are drawn in Microsoft YaHei UI.
-  Chinese is told apart by script: a Windows set to Chinese for Taiwan, Hong
-  Kong or Macao is not shown Simplified characters and keeps the next language
-  in its list. In `config.json` the language is written `zh-Hans`; `zh-CN` is
-  accepted too. Like the other languages apart from English and German, the
+  In `config.json` the language is written `zh-Hans`; `zh-CN` is accepted too.
+  Like the other languages apart from English and German, the translation was
+  produced with LLMs and has not been read by a native speaker; corrections
+  are welcome.
+- The interface is available in Traditional Chinese, translated with Taiwan's
+  vocabulary rather than converted from the Simplified text. On a Windows whose
+  display language is Chinese as written in Taiwan, Hong Kong or Macao the app
+  starts in it; anyone else can pick 繁體中文 under Language in the settings.
+  The settings window and the OSD error message are drawn in Microsoft
+  JhengHei UI. In `config.json` the language is written `zh-Hant`; `zh-TW`,
+  `zh-HK` and `zh-MO` are accepted too. Like Simplified Chinese, the
   translation was produced with LLMs and has not been read by a native
   speaker; corrections are welcome.
 

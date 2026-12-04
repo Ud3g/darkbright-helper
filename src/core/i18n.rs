@@ -34,6 +34,7 @@ mod tr;
 mod uk;
 mod vi;
 mod zh_hans;
+mod zh_hant;
 
 pub(crate) use de::GERMAN;
 pub(crate) use en::ENGLISH;
@@ -80,6 +81,9 @@ pub enum Lang {
     /// Chinese in Simplified characters, as written in mainland China and
     /// Singapore.
     SimplifiedChinese,
+    /// Chinese in Traditional characters, with Taiwan's vocabulary; also
+    /// what Hong Kong and Macao resolve to.
+    TraditionalChinese,
 }
 
 impl Lang {
@@ -105,6 +109,7 @@ impl Lang {
         Lang::Ukrainian,
         Lang::Japanese,
         Lang::SimplifiedChinese,
+        Lang::TraditionalChinese,
         Lang::Korean,
     ];
 
@@ -134,6 +139,7 @@ impl Lang {
             Lang::Japanese => "ja",
             Lang::Korean => "ko",
             Lang::SimplifiedChinese => "zh-Hans",
+            Lang::TraditionalChinese => "zh-Hant",
         }
     }
 
@@ -160,6 +166,7 @@ impl Lang {
             Lang::Japanese => "日本語",
             Lang::Korean => "한국어",
             Lang::SimplifiedChinese => "简体中文",
+            Lang::TraditionalChinese => "繁體中文",
         }
     }
 
@@ -771,6 +778,7 @@ pub fn strings(lang: Lang) -> &'static Strings {
         Lang::Japanese => &ja::JAPANESE,
         Lang::Korean => &ko::KOREAN,
         Lang::SimplifiedChinese => &zh_hans::SIMPLIFIED_CHINESE,
+        Lang::TraditionalChinese => &zh_hant::TRADITIONAL_CHINESE,
     }
 }
 

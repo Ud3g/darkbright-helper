@@ -28,6 +28,7 @@ fn every_language_variant_appears_in_all() {
         Lang::Japanese,
         Lang::Korean,
         Lang::SimplifiedChinese,
+        Lang::TraditionalChinese,
     ] {
         let listed = match lang {
             Lang::English => Lang::ALL.contains(&Lang::English),
@@ -48,6 +49,7 @@ fn every_language_variant_appears_in_all() {
             Lang::Japanese => Lang::ALL.contains(&Lang::Japanese),
             Lang::Korean => Lang::ALL.contains(&Lang::Korean),
             Lang::SimplifiedChinese => Lang::ALL.contains(&Lang::SimplifiedChinese),
+            Lang::TraditionalChinese => Lang::ALL.contains(&Lang::TraditionalChinese),
         };
         assert!(listed, "{lang:?} is missing from Lang::ALL");
     }
@@ -244,6 +246,7 @@ fn each_language_has_its_tag_and_native_name() {
         (Lang::Japanese, "ja", "日本語"),
         (Lang::Korean, "ko", "한국어"),
         (Lang::SimplifiedChinese, "zh-Hans", "简体中文"),
+        (Lang::TraditionalChinese, "zh-Hant", "繁體中文"),
     ] {
         assert_eq!(lang.tag(), tag);
         assert_eq!(lang.native_name(), name);
@@ -577,6 +580,25 @@ const SIMPLIFIED_CHINESE_SAME_AS_ENGLISH: &[&str] = &[
     "unit_percent_opacity",
 ];
 
+// Traditional Chinese keeps the English key names its Microsoft style guide
+// gives in shortcuts. The arrows, Space and Backspace are written in Chinese,
+// and Page Up / Page Down with a space, so they are not listed.
+const TRADITIONAL_CHINESE_SAME_AS_ENGLISH: &[&str] = &[
+    "key_mod_ctrl",
+    "key_mod_alt",
+    "key_mod_shift",
+    "key_mod_win",
+    "key_separator",
+    "key_home",
+    "key_end",
+    "key_insert",
+    "key_delete",
+    "key_tab",
+    "key_enter",
+    "unit_percent_step",
+    "unit_percent_opacity",
+];
+
 /// Fields a language deliberately leaves identical to English. A field that
 /// matches English without being listed here is most likely one nobody
 /// translated. The `match` has no wildcard arm, so a new language fails to
@@ -601,6 +623,7 @@ fn same_as_english(lang: Lang) -> &'static [&'static str] {
         Lang::Japanese => JAPANESE_SAME_AS_ENGLISH,
         Lang::Korean => KOREAN_SAME_AS_ENGLISH,
         Lang::SimplifiedChinese => SIMPLIFIED_CHINESE_SAME_AS_ENGLISH,
+        Lang::TraditionalChinese => TRADITIONAL_CHINESE_SAME_AS_ENGLISH,
     }
 }
 
@@ -736,10 +759,17 @@ fn lookup_resolves_chinese_by_script() {
     ] {
         assert_eq!(Lang::lookup(tag), Some(Lang::SimplifiedChinese), "{tag}");
     }
-    // Traditional Chinese is not shipped: its tags select no language rather
-    // than Simplified characters.
-    for tag in ["zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-HK", "zh-hk"] {
-        assert_eq!(Lang::lookup(tag), None, "{tag}");
+    for tag in [
+        "zh-TW",
+        "zh-HK",
+        "zh-MO",
+        "zh-Hant",
+        "zh-Hant-HK",
+        "ZH-HANT",
+        "zh-hk",
+        "zh-Hant-CN",
+    ] {
+        assert_eq!(Lang::lookup(tag), Some(Lang::TraditionalChinese), "{tag}");
     }
 }
 
@@ -766,8 +796,8 @@ fn from_preferences_takes_the_first_shipped_language() {
     );
     for traditional in ["zh-TW", "zh-HK", "zh-MO"] {
         assert_eq!(
-            Lang::from_preferences(&prefs(&[traditional, "ja-JP"])),
-            Lang::Japanese,
+            Lang::from_preferences(&prefs(&[traditional, "zh-CN"])),
+            Lang::TraditionalChinese,
             "{traditional}"
         );
     }
@@ -819,6 +849,13 @@ fn language_setting_wire_round_trips() {
         assert_eq!(
             LanguageSetting::parse(written).map(LanguageSetting::wire),
             Some("zh-Hans"),
+            "{written}"
+        );
+    }
+    for written in ["zh-TW", "ZH-HANT", "zh-Hant-HK"] {
+        assert_eq!(
+            LanguageSetting::parse(written).map(LanguageSetting::wire),
+            Some("zh-Hant"),
             "{written}"
         );
     }

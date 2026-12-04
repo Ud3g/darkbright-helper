@@ -34,6 +34,9 @@ const MALGUN_GOTHIC: &str = "Malgun Gothic";
 /// The face Simplified Chinese Windows draws its own interface in.
 const MICROSOFT_YAHEI_UI: &str = "Microsoft YaHei UI";
 
+/// The face Traditional Chinese Windows draws its own interface in.
+const MICROSOFT_JHENGHEI_UI: &str = "Microsoft JhengHei UI";
+
 /// The face `lang`'s text is drawn in: its own if this machine draws a
 /// request for it in that face, [`SEGOE_UI`] otherwise.
 ///
@@ -77,6 +80,7 @@ const fn preferred_face(lang: Lang) -> &'static str {
         Lang::Japanese => YU_GOTHIC_UI,
         Lang::Korean => MALGUN_GOTHIC,
         Lang::SimplifiedChinese => MICROSOFT_YAHEI_UI,
+        Lang::TraditionalChinese => MICROSOFT_JHENGHEI_UI,
     }
 }
 
@@ -246,6 +250,7 @@ mod tests {
                 Lang::Japanese => "Yu Gothic UI",
                 Lang::Korean => "Malgun Gothic",
                 Lang::SimplifiedChinese => "Microsoft YaHei UI",
+                Lang::TraditionalChinese => "Microsoft JhengHei UI",
                 _ => "Segoe UI",
             };
             assert_eq!(ui_face(lang), expected, "{}", lang.tag());
@@ -443,6 +448,10 @@ mod tests {
                 id: 20936,
                 name: "GB2312",
             }),
+            Lang::TraditionalChinese => Some(CodePage {
+                id: 950,
+                name: "Big5",
+            }),
             Lang::English
             | Lang::German
             | Lang::French
@@ -494,6 +503,10 @@ mod tests {
         assert_eq!(characters_outside_code_page(20936, "亮度设置，键。"), []);
         assert_eq!(characters_outside_code_page(20936, "設定"), ['設']);
         assert_eq!(characters_outside_code_page(20936, "车站駅"), ['駅']);
+        // Traditional characters and full-width punctuation are Big5; the
+        // Simplified 设 is not.
+        assert_eq!(characters_outside_code_page(950, "亮度設定，鍵。"), []);
+        assert_eq!(characters_outside_code_page(950, "设定"), ['设']);
     }
 
     /// Every character a table adds to the English one belongs to its own
