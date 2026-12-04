@@ -24,6 +24,8 @@ monitor your mouse is on. One executable, no network access, written in Rust.
 - **Stays out of the way.** A volume-style OSD while you adjust; everything else — status,
   hotkeys, Settings — in the tray menu, which also warns with entries and an icon badge
   when DDC is unavailable.
+- **19 interface languages.** Follows the Windows display language, from English and
+  German to Japanese, Korean and Chinese; Settings can pin one.
 
 ![Tray menu: per-monitor status, hotkeys, Settings, GitHub feedback, log folder, Quit](docs/media/tray-menu.png)
 
