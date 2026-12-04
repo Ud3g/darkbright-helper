@@ -3170,7 +3170,6 @@ mod tests {
 
     /// The face `control` draws its text in.
     fn control_face(control: HWND) -> String {
-        // SAFETY: `WM_GETFONT` takes no parameters and only reads the control.
         let font = unsafe { SendMessageW(control, WM_GETFONT, None, None) };
         face_of(HFONT(std::ptr::with_exposed_provenance_mut(
             font.0.cast_unsigned(),

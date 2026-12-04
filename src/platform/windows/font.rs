@@ -68,11 +68,7 @@ fn available_face(face: &'static str) -> &'static str {
     if face == SEGOE_UI || is_realised(face) {
         return face;
     }
-    log::warn!(
-        requested = face,
-        fallback = SEGOE_UI;
-        "UI font face is not installed; drawing its language in the fallback face"
-    );
+    log::warn!(face; "UI font face is not installed; drawing its language in Segoe UI");
     SEGOE_UI
 }
 
@@ -120,10 +116,12 @@ fn realised_name_table(face: &str) -> Vec<u8> {
         }
         let previous = SelectObject(dc, font.into());
 
-        let mut table = Vec::new();
         let size = GetFontData(dc, NAME_TABLE, 0, None, 0);
-        if size != GDI_ERROR.cast_unsigned() {
-            table.resize(usize::try_from(size).unwrap_or(0), 0u8);
+        let mut table = match usize::try_from(size) {
+            Ok(len) if size != GDI_ERROR.cast_unsigned() => vec![0u8; len],
+            _ => Vec::new(),
+        };
+        if !table.is_empty() {
             let read = GetFontData(dc, NAME_TABLE, 0, Some(table.as_mut_ptr().cast()), size);
             if read != size {
                 table.clear();

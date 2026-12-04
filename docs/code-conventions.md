@@ -461,6 +461,7 @@ frequencies: a count is a fact about today that nothing keeps true.
 | `elapsed_seconds` | The one timing field in use |
 | `monitors` / `unidentified` | Counts of identified monitors and unidentified displays (hardware report) |
 | `length` | A string's length in bytes (the hardware-report link) |
+| `face` | A font face name, as requested from GDI |
 
 One inconsistency worth resolving on contact rather than propagating: the DDC retry path
 uses `attempt` / `max_attempts` while a few other statements use `attempts`.
