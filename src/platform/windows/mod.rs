@@ -29,6 +29,7 @@ pub(crate) mod autostart;
 pub(crate) mod config_store;
 pub mod ddc;
 pub(crate) mod ddc_worker;
+mod font;
 pub mod hotkey;
 pub(crate) mod locale;
 pub mod osd;

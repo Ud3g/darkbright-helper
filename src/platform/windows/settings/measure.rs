@@ -22,6 +22,9 @@ use windows::Win32::UI::HiDpi::{GetSystemMetricsForDpi, OpenThemeDataForDpi};
 use windows::Win32::UI::WindowsAndMessaging::SM_CXVSCROLL;
 use windows::core::w;
 
+use crate::core::i18n::Lang;
+
+use super::super::font::ui_face;
 use super::window::build_font;
 
 /// Checkbox indicator width to assume when the theme cannot answer, matching
@@ -68,12 +71,14 @@ pub(super) trait TextMeasure {
     fn combo_arrow(&mut self) -> i32;
 }
 
-/// GDI-backed [`TextMeasure`] for one DPI.
+/// GDI-backed [`TextMeasure`] for one DPI and one language's face.
 ///
 /// Owns a memory device context and the two dialog fonts, which is why it
 /// needs no window: a plan can therefore be computed before the settings
 /// window is created, and the CI gate can run without one at all. Measured
-/// widths from a memory DC match a screen DC's.
+/// widths from a memory DC match a screen DC's. The fonts are built in the
+/// face [`ui_face`] answers for the language, the same one the window's own
+/// fonts are built in, so a plan is measured in what the window then draws.
 pub(super) struct GdiMeasure {
     dc: HDC,
     regular: HFONT,
@@ -86,9 +91,9 @@ pub(super) struct GdiMeasure {
 }
 
 impl GdiMeasure {
-    /// Builds a measurer for `dpi`, or `None` if the device context or
-    /// either font could not be created.
-    pub(super) fn new(dpi: u32) -> Option<Self> {
+    /// Builds a measurer for `dpi` in `lang`'s face, or `None` if the device
+    /// context or either font could not be created.
+    pub(super) fn new(dpi: u32, lang: Lang) -> Option<Self> {
         // SAFETY: a null reference DC asks for a memory DC compatible with
         // the screen, which is what the layout is measured against.
         let dc = unsafe { CreateCompatibleDC(None) };
@@ -96,8 +101,9 @@ impl GdiMeasure {
             log::warn!(dpi; "CreateCompatibleDC failed; settings layout cannot measure text");
             return None;
         }
-        let regular = build_font(dpi, FW_NORMAL);
-        let bold = build_font(dpi, FW_BOLD);
+        let face = ui_face(lang);
+        let regular = build_font(dpi, FW_NORMAL, face);
+        let bold = build_font(dpi, FW_BOLD, face);
         if regular.is_invalid() || bold.is_invalid() {
             // Each `build_font` call makes its own font, so the one that did
             // succeed has to be freed here or it leaks.
@@ -248,7 +254,7 @@ mod tests {
 
     #[test]
     fn widths_are_positive_monotonic_and_free_of_the_terminating_nul() {
-        let mut m = GdiMeasure::new(96).expect("measure");
+        let mut m = GdiMeasure::new(96, Lang::English).expect("measure");
         // The properties the planner relies on from a memory DC.
         let short = m.text_width("Close", false);
         let long = m.text_width("Restore defaults", false);
@@ -267,13 +273,13 @@ mod tests {
 
     #[test]
     fn bold_is_wider_than_regular_for_the_same_text() {
-        let mut m = GdiMeasure::new(96).expect("measure");
+        let mut m = GdiMeasure::new(96, Lang::English).expect("measure");
         assert!(m.text_width("Advanced", true) > m.text_width("Advanced", false));
     }
 
     #[test]
     fn wrapping_a_long_hint_into_a_narrow_width_takes_more_than_one_line() {
-        let mut m = GdiMeasure::new(96).expect("measure");
+        let mut m = GdiMeasure::new(96, Lang::English).expect("measure");
         let one_line = m.wrapped_height("Opacity", false, 400);
         let wrapped = m.wrapped_height(
             "(may not work with all keyboards; some antivirus software flags low-level hooks)",
@@ -289,15 +295,15 @@ mod tests {
         // so the line height must agree with a measured caption's height,
         // in both weights, at every scale.
         for dpi in [96, 120, 144, 192] {
-            let mut m = GdiMeasure::new(dpi).expect("measure");
+            let mut m = GdiMeasure::new(dpi, Lang::English).expect("measure");
             for bold in [false, true] {
                 let line = m.line_height(bold);
                 let caption = m.wrapped_height("General", bold, 1000);
                 assert_eq!(line, caption, "dpi={dpi} bold={bold}");
             }
         }
-        let mut low = GdiMeasure::new(96).expect("measure 96");
-        let mut high = GdiMeasure::new(192).expect("measure 192");
+        let mut low = GdiMeasure::new(96, Lang::English).expect("measure 96");
+        let mut high = GdiMeasure::new(192, Lang::English).expect("measure 192");
         assert!(
             high.line_height(false) > low.line_height(false),
             "96={} 192={}",
@@ -310,8 +316,8 @@ mod tests {
     fn system_metrics_come_from_the_requested_dpi_not_the_process() {
         // The test process is DPI-unaware, so a plain GetSystemMetrics would
         // return the same value at every DPI. These must differ.
-        let mut low = GdiMeasure::new(96).expect("measure 96");
-        let mut high = GdiMeasure::new(192).expect("measure 192");
+        let mut low = GdiMeasure::new(96, Lang::English).expect("measure 96");
+        let mut high = GdiMeasure::new(192, Lang::English).expect("measure 192");
         assert!(
             high.combo_arrow() > low.combo_arrow(),
             "arrow 96={} 192={}",

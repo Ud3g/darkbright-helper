@@ -13,10 +13,11 @@ use windows::Win32::Graphics::Gdi::{
     OUT_DEFAULT_PRECIS, SRCCOPY, SelectObject, SetBkMode, SetTextAlign, SetTextColor, TA_LEFT,
     TA_RIGHT, TRANSPARENT, TextOutW,
 };
-use windows::core::w;
+use windows::core::HSTRING;
 
-use crate::core::i18n::strings;
+use crate::core::i18n::{Lang, strings};
 
+use super::font::ui_face;
 use super::osd::{OsdMetrics, OsdRenderState};
 
 /// Hardware brightness bar fill color (golden/orange).
@@ -50,18 +51,24 @@ fn fill_rect(hdc: HDC, rect: &RECT, color: u32) {
 /// Selects which font face the OSD draws with.
 #[derive(Clone, Copy)]
 enum FontFace {
-    /// Regular UI text ("Segoe UI").
+    /// The percentage figures ("Segoe UI"). They are never translated, and
+    /// their metrics feed the OSD's fixed geometry, so they keep one face
+    /// whatever the language.
     Text,
     /// Emoji glyphs ("Segoe UI Emoji").
     Emoji,
+    /// Text from the string table, in the face of the language it is
+    /// written in.
+    Translated(Lang),
 }
 
 /// Creates an OSD font of the given pixel height and face.
 fn create_font(font_size: i32, face: FontFace) -> HFONT {
-    let face_name = match face {
-        FontFace::Text => w!("Segoe UI"),
-        FontFace::Emoji => w!("Segoe UI Emoji"),
-    };
+    let face_name = HSTRING::from(match face {
+        FontFace::Text => "Segoe UI",
+        FontFace::Emoji => "Segoe UI Emoji",
+        FontFace::Translated(lang) => ui_face(lang),
+    });
     unsafe {
         CreateFontW(
             font_size,
@@ -77,7 +84,7 @@ fn create_font(font_size: i32, face: FontFace) -> HFONT {
             CLIP_DEFAULT_PRECIS,
             DEFAULT_QUALITY,
             u32::from(DEFAULT_PITCH.0 | FF_DONTCARE.0),
-            face_name,
+            &face_name,
         )
     }
 }
@@ -213,12 +220,7 @@ pub(super) unsafe fn paint(
     draw_brightness_bars(mem_dc, client_rect, state, metrics);
 
     if state.is_error {
-        draw_error_message(
-            mem_dc,
-            client_rect,
-            strings(state.lang).osd_ddc_error,
-            metrics,
-        );
+        draw_error_message(mem_dc, client_rect, state.lang, metrics);
     }
 
     buffer.blit_to(hdc);
@@ -475,18 +477,19 @@ fn text_width(hdc: HDC, text: &[u16]) -> Option<i32> {
         .then_some(size.cx)
 }
 
-/// Draws the error message centered in the error row at the bottom of the OSD.
+/// Draws the error message centered in the error row at the bottom of the
+/// OSD, in `lang` and in that language's face.
 ///
 /// The error row occupies the bottom `error_row_height` pixels of the expanded window.
 /// This function should only be called when the window is in expanded (error) mode.
-fn draw_error_message(hdc: HDC, client_rect: &RECT, message: &str, metrics: &OsdMetrics) {
+fn draw_error_message(hdc: HDC, client_rect: &RECT, lang: Lang, metrics: &OsdMetrics) {
     let font_size = metrics.font_size;
     let error_row_height = metrics.error_row_height;
 
     // Select the text font; the guard restores + deletes on drop.
-    let _font = SelectedFont::new(hdc, font_size, FontFace::Text);
+    let _font = SelectedFont::new(hdc, font_size, FontFace::Translated(lang));
 
-    let wide_text: Vec<u16> = message.encode_utf16().collect();
+    let wide_text: Vec<u16> = strings(lang).osd_ddc_error.encode_utf16().collect();
 
     // Calculate position - centered horizontally, in footer area at bottom
     let width = client_rect.right - client_rect.left;
@@ -522,8 +525,8 @@ mod tests {
         for dpi in [96, 120, 144, 192] {
             let metrics = OsdMetrics::for_dpi(dpi);
             let available = metrics.width - 2 * metrics.padding;
-            let _font = SelectedFont::new(dc, metrics.font_size, FontFace::Text);
             for &lang in Lang::ALL {
+                let _font = SelectedFont::new(dc, metrics.font_size, FontFace::Translated(lang));
                 let text = strings(lang).osd_ddc_error;
                 let wide: Vec<u16> = text.encode_utf16().collect();
                 let needed = text_width(dc, &wide).expect("GDI measured the error text");

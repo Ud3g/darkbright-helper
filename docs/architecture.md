@@ -124,6 +124,7 @@ src/
         ├── config_store.rs # ConfigStore seam: atomic save with merge-on-external-edit
         ├── ddc.rs        # DDC/CI communication (monitor handles)
         ├── ddc_worker.rs # DDC worker thread (non-blocking I/O)
+        ├── font.rs       # The face each language's text is drawn in, confirmed against what GDI realises
         ├── hotkey.rs     # RegisterHotKey API + optional low-level keyboard hook
         ├── osd.rs        # On-screen display window
         ├── osd_render.rs # OSD GDI rendering (RAII resource wrappers)
@@ -1771,8 +1772,8 @@ Apart from the two wrapping hints, row heights are authored, not measured, so a 
 holds them to the font: every control that draws one line of text straight into its slot —
 labels, section headers, checkboxes, the hotkey status line, the footer link row and the version
 line — must be at least as tall as the line its font draws (the regular or the bold font's
-`tmHeight`, as the planner's text-measurement port reports it), in every language at 96, 120,
-144 and 192 DPI. The gate is `every_one_line_slot_holds_its_fonts_line_height_in_any_language_at_any_dpi`
+`tmHeight`, as the planner's text-measurement port reports it), in every language, measured in
+that language's own face, at 96, 120, 144 and 192 DPI. The gate is `every_one_line_slot_holds_its_fonts_line_height_in_any_language_at_any_dpi`
 in `settings::plan`; which rows count as one-line is `settings::layout::draws_one_line`. A slot
 that fails gets a taller authored height, never a smaller font. Section headers and the status
 line are 18 px high for this reason: at 16 px they lost the bottom pixel row of Segoe UI at
@@ -1971,13 +1972,26 @@ because the control reports a click only if the link under the button-up
 is the one it marks focused. Do not reintroduce it. The footer-link tests
 in `settings/window.rs` hold the native behaviour in place.
 
+**Font.** Both dialog fonts (regular, and bold for the section headers) are built in the face
+`platform::windows::font::ui_face` answers for the language the window shows; "The face of
+translated text" under User-Visible Strings describes that function. The text measurer behind
+the planner (`GdiMeasure`) is built for a DPI *and* a language and asks the same function, so a
+plan is always measured in the face the window then draws, and the layout gates measure each
+language in its own face. Two events rebuild the fonts, through one routine
+(`rebuild_fonts`): a DPI change, and a live switch to a language drawn in another face than
+the one it replaces. A switch between two languages of one face rebuilds nothing. The routine's
+order is load-bearing: the new handles are swapped into the window's state before
+`WM_SETFONT` goes to any control (so a paint reentered synchronously from that already sees the
+new font handle — the checkbox custom-draw, the combo and the capture fields read the state's
+font, not a control's own), and the old handles are freed only after the last control has
+moved. Either event then re-measures and relayouts, and re-applies the combo's closed-face
+height, which is derived from the font.
+
 **DPI.** The window is created at the DPI of the monitor under the cursor
 (`MonitorFromPoint` + `GetDpiForMonitor`, computed before `CreateWindowExW`),
 reusing the scale-factor arithmetic `osd.rs` already has. `WM_DPICHANGED`
-resizes to Windows' suggested rect, rebuilds both fonts at the new size,
-swaps them into the window's state before re-sending `WM_SETFONT` to every
-control (so a paint reentered synchronously from that already sees the new
-font handle), and relayouts every control from the same baseline table
+resizes to Windows' suggested rect, rebuilds both fonts at the new size (see
+**Font** above), and relayouts every control from the same baseline table
 `create_settings_window` used initially. The window's small and large icons
 (title bar, taskbar button, Alt+Tab) are loaded from the embedded application
 icon at the system icon sizes for the window's DPI, once at creation and again
@@ -2145,16 +2159,23 @@ Every `pub` item in `i18n.rs` now has a caller in the binary or the platform lay
 
 **Choosing the language.** The controller owns the resolved `Lang`, like every other piece of runtime state. At construction it resolves `config.language` (`"system"` or a tag) against the OS preference list that `main.rs` read once through the `LanguageSource` seam (`platform/windows/locale.rs`, `GetUserPreferredUILanguages` with `MUI_LANGUAGE_NAME`; read once because Windows applies a display-language change to running processes only after a sign-out). `Lang::lookup` is RFC 4647 lookup with truncation (`de-AT` → `de`, singleton subtags dropped with their following subtag), English the fallback.
 
-A `SettingChange::Language` re-resolves and, **only if the resolved language changed**, pushes it: `OsdSink::set_language` writes `OsdRenderState.lang` (the OSD's one writer besides `OsdWindow::new`); `SettingsSink::set_language` posts `WM_APP_SETTINGS_LANG`, whose handler relabels every `CONTROLS` entry with a `TextKey`, the title and both pickers, and invalidates the capture fields; the tray is not a seam, so `main.rs` diffs `Controller::lang()` each tick like the health warnings and posts `WM_TRAY_LANG` through `TrayStatusHandle::set_language`, which rebuilds the tooltip from the last warnings the tray thread remembers. The menu rebuilds on every open. `WindowState.lang` has exactly two writers, creation (from `SettingsSnapshot.lang`) and that message; a refresh never touches it, so `window_strings()` and the labels cannot disagree. The hotkey thread composes no user-facing text: a failed rebind reports `error` and `restore_error` raw and the controller joins them in its language.
+A `SettingChange::Language` re-resolves and, **only if the resolved language changed**, pushes it: `OsdSink::set_language` writes `OsdRenderState.lang` (the OSD's one writer besides `OsdWindow::new`); `SettingsSink::set_language` posts `WM_APP_SETTINGS_LANG`, whose handler relabels every `CONTROLS` entry with a `TextKey`, the title and both pickers, invalidates the capture fields, and rebuilds the window's fonts if the new language is drawn in another face; the tray is not a seam, so `main.rs` diffs `Controller::lang()` each tick like the health warnings and posts `WM_TRAY_LANG` through `TrayStatusHandle::set_language`, which rebuilds the tooltip from the last warnings the tray thread remembers. The menu rebuilds on every open. `WindowState.lang` has exactly two writers, creation (from `SettingsSnapshot.lang`) and that message; a refresh never touches it, so `window_strings()` and the labels cannot disagree. The hotkey thread composes no user-facing text: a failed rebind reports `error` and `restore_error` raw and the controller joins them in its language.
 
 The "already running" box precedes config loading and uses the OS language directly; a fixed choice that differs from the OS does not reach that one box, by design, because a second instance must not read a file the first may be saving.
+
+**The face of translated text.** Which font a language's text is drawn in is decided by one function, `ui_face` in `platform/windows/font.rs`: a language in, a face name out. Three consumers ask it instead of naming a font themselves — the settings window's two fonts, the text measurer behind its layout planner, and the OSD error row — so the layout gates and the OSD width test measure every language in the face it is drawn in. Every shipped language answers Segoe UI today; the function is the one place where a language whose script Segoe UI does not cover names the font Windows uses for its own interface in that language. It sits in the platform layer, not in `core/i18n`, because a face name is a Windows fact and the answer depends on what the machine has installed.
+
+GDI never reports a missing face: it draws the request in a substitute (Arial, measured on a Windows 11 without the face asked for), and a layout measured for one face would then be drawn in another. A language's face is therefore confirmed before it is handed out, and replaced by Segoe UI with a logged warning when the confirmation fails; Segoe UI is the fallback because it carries the system's font-link chain, so text it has no glyphs for is still drawn. The confirmation reads the family names in the realised font's own OpenType `name` table and looks for the requested name among them. It deliberately does not compare `GetTextFaceW`'s answer: on a Windows whose locale matches the font, that call returns the font's localised name (Malgun Gothic's table also names it 맑은 고딕), which a string comparison would take for a substitute on exactly the machines the face is meant for. The answer is resolved once per language and process. A test asserts that every shipped language's face is realised as requested on the machine running the tests, so a CI runner without a font fails loudly instead of letting the gates measure a substitute.
+
+The OSD's percentage figures and emoji icons keep fixed faces (Segoe UI, Segoe UI Emoji): they are never translated, and their metrics feed the OSD's fixed geometry. The tray menu, the tooltip, the title bar and message boxes are drawn by Windows in the system's own font and are not affected.
 
 **Hotkey display text.** `ParsedHotkey::display_text` renders the settings capture fields (whose window text stays the wire string) and the tray usage rows. Modifiers and the named keys (`Up`, `PageUp`, `Home`, `Delete`, …) come from the table; function keys, `Plus`, `Minus`, letters and digits keep their wire name. German follows the wording Windows uses in accelerator labels and on the German key cap (`Strg+Umschalt+Nach-Oben`). A hand-edited `ctrl+shift+up` therefore displays as `Ctrl+Shift+Up` in English; the stored text is untouched.
 
 **Adding a language.** Add the `Lang` variant with its `tag()` (lowercase, generic) and
 `native_name()`, insert it into `Lang::ALL` in native-name order (a test enforces the order),
-give it an arm in `strings()`, and put its table in `src/core/i18n/<tag>.rs`. The compiler lists
-every field until the table is complete. The file's header records the variant, a glossary of
+give it an arm in `strings()` and a face in `platform/windows/font.rs` (the match there has no
+catch-all, so the compiler asks for one), and put its table in `src/core/i18n/<tag>.rs`. The
+compiler lists every field until the table is complete. The file's header records the variant, a glossary of
 the core terms, the key-name convention and its source, typography rules and the style
 reference, so a later correction can see why a word was chosen. A field that deliberately equals
 English is declared for that language in the i18n test module; any other identical field fails

@@ -48,6 +48,7 @@ use crate::core::i18n::{
 use crate::core::state::{BrightnessMessage, SettingChange, SettingsSnapshot};
 use crate::error::{BrightnessError, Result};
 
+use super::super::font::{logfont_face, ui_face};
 use super::super::{
     autostart, hwnd_from_isize, hwnd_to_isize, last_error_as_brightness_error, load_app_icon,
 };
@@ -224,17 +225,14 @@ fn ensure_capture_class_registered() -> Result<PCWSTR> {
 /// Base UI font point size at 96 DPI; see [`font_height_for_dpi`].
 const BASE_FONT_POINT_SIZE: i32 = 9;
 
-/// Builds a Segoe UI font at `dpi` with the given `weight` (`FW_NORMAL` for
+/// Builds a font in `face` at `dpi` with the given `weight` (`FW_NORMAL` for
 /// every control, `FW_BOLD` for the four section-header labels — a plain
 /// `WM_SETFONT` with the regular font would render "bold" labels as
 /// ordinary text, defeating the group-box-caption substitute the module doc
-/// comment describes).
-pub(super) fn build_font(dpi: u32, weight: FONT_WEIGHT) -> HFONT {
-    let mut face = [0u16; 32];
-    let name: Vec<u16> = "Segoe UI".encode_utf16().collect();
-    let len = name.len().min(face.len() - 1);
-    face[..len].copy_from_slice(&name[..len]);
-
+/// comment describes). `face` is what [`ui_face`] answers for the language
+/// the window shows, so the window draws in the face its layout was
+/// measured in.
+pub(super) fn build_font(dpi: u32, weight: FONT_WEIGHT, face: &str) -> HFONT {
     let logfont = LOGFONTW {
         lfHeight: font_height_for_dpi(BASE_FONT_POINT_SIZE, dpi),
         lfWeight: i32::try_from(weight.0).unwrap_or(400),
@@ -243,7 +241,7 @@ pub(super) fn build_font(dpi: u32, weight: FONT_WEIGHT) -> HFONT {
         lfClipPrecision: CLIP_DEFAULT_PRECIS,
         lfQuality: DEFAULT_QUALITY,
         lfPitchAndFamily: VARIABLE_PITCH.0 | FF_SWISS.0,
-        lfFaceName: face,
+        lfFaceName: logfont_face(face),
         ..Default::default()
     };
 
@@ -866,17 +864,9 @@ fn handle_activate(state: &WindowState, wparam: WPARAM) {
 /// is the new DPI; `lparam` points at Windows' suggested new window rect,
 /// already sized and positioned for that DPI on the target monitor.
 ///
-/// Resizes to the suggested rect, rebuilds both fonts at the new size, swaps
-/// them into [`WindowState`] (so a paint reentered synchronously from the
-/// `WM_SETFONT`/redraw below — the checkbox custom-draw, the combo, the
-/// capture fields, all of which read the `WindowState` font directly rather
-/// than a control's own stored one — already sees the new handle, never a
-/// stale one), then re-sends `WM_SETFONT` to every control. The old font
-/// handles are freed only after that loop finishes: GDI requires a font stay
-/// alive as long as any control still has it selected, and by that point
-/// nothing does — every reader has already moved on to the new handle.
-/// Finally, [`relayout`] re-measures every caption in the rebuilt fonts and
-/// repositions every control at the new DPI.
+/// Resizes to the suggested rect, rebuilds both fonts at the new size
+/// ([`rebuild_fonts`]), then [`relayout`] re-measures every caption in the
+/// rebuilt fonts and repositions every control at the new DPI.
 fn handle_dpichanged(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     // Resizing below can move the window's majority across a monitor
     // boundary, which sends another WM_DPICHANGED before this one returns.
@@ -913,42 +903,11 @@ fn handle_dpichanged(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
         state.dpi.set(dpi);
         lang = state.lang.get();
 
-        let new_regular = build_font(dpi, FW_NORMAL);
-        let new_bold = build_font(dpi, FW_BOLD);
-        let old_regular = state.font_regular.replace(new_regular);
-        let old_bold = state.font_bold.replace(new_bold);
+        rebuild_fonts(state, dpi, ui_face(lang));
         // `set_window_icons` has already handed the window the new pair, so
         // the pair it replaces can be freed here.
         if let Some(icons) = set_window_icons(state.hwnd, dpi) {
             drop(state.icons.replace(Some(icons)));
-        }
-
-        for spec in CONTROLS {
-            let Ok(child) = (unsafe { GetDlgItem(Some(state.hwnd), i32::from(spec.id)) }) else {
-                continue;
-            };
-            let font = if is_section_header(spec.id) {
-                new_bold
-            } else {
-                new_regular
-            };
-            unsafe {
-                SendMessageW(
-                    child,
-                    WM_SETFONT,
-                    Some(WPARAM(font.0.expose_provenance())),
-                    Some(LPARAM(1)),
-                );
-            }
-        }
-
-        // SAFETY: freeing the fonts the window owned until a moment ago. The
-        // position of this block is the invariant: GDI requires a font outlive
-        // the last `WM_SETFONT` that points at it, and the loop above has just
-        // moved every control onto the new handles.
-        unsafe {
-            let _ = DeleteObject(old_regular.into());
-            let _ = DeleteObject(old_bold.into());
         }
     });
 
@@ -958,6 +917,57 @@ fn handle_dpichanged(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     // so a DPI change (new font, new edit rects) invalidates whatever was
     // set at creation or the last DPI change.
     configure_combo_height(hwnd);
+}
+
+/// Rebuilds both fonts in `face` at `dpi` and moves every control onto them:
+/// what a DPI change does for the new size and a language switch for a
+/// language drawn in another face.
+///
+/// The new handles are swapped into [`WindowState`] first, so a paint
+/// reentered synchronously from the `WM_SETFONT`/redraw below — the checkbox
+/// custom-draw, the combo, the capture fields, all of which read the
+/// `WindowState` font directly rather than a control's own stored one —
+/// already sees the new handle, never a stale one. Then `WM_SETFONT` goes to
+/// every control. The old handles are freed only after that loop finishes:
+/// GDI requires a font stay alive as long as any control still has it
+/// selected, and by that point nothing does — every reader has already moved
+/// on to the new handle.
+///
+/// Every measurement taken in the old fonts is stale afterwards; the caller
+/// follows up with [`relayout`] and [`configure_combo_height`].
+fn rebuild_fonts(state: &WindowState, dpi: u32, face: &str) {
+    let new_regular = build_font(dpi, FW_NORMAL, face);
+    let new_bold = build_font(dpi, FW_BOLD, face);
+    let old_regular = state.font_regular.replace(new_regular);
+    let old_bold = state.font_bold.replace(new_bold);
+
+    for spec in CONTROLS {
+        let Ok(child) = (unsafe { GetDlgItem(Some(state.hwnd), i32::from(spec.id)) }) else {
+            continue;
+        };
+        let font = if is_section_header(spec.id) {
+            new_bold
+        } else {
+            new_regular
+        };
+        unsafe {
+            SendMessageW(
+                child,
+                WM_SETFONT,
+                Some(WPARAM(font.0.expose_provenance())),
+                Some(LPARAM(1)),
+            );
+        }
+    }
+
+    // SAFETY: freeing the fonts the window owned until a moment ago. The
+    // position of this block is the invariant: GDI requires a font outlive
+    // the last `WM_SETFONT` that points at it, and the loop above has just
+    // moved every control onto the new handles.
+    unsafe {
+        let _ = DeleteObject(old_regular.into());
+        let _ = DeleteObject(old_bold.into());
+    }
 }
 
 thread_local! {
@@ -1003,10 +1013,12 @@ fn handle_refresh_message(lparam: LPARAM) {
 /// with a `TextKey`, the title, both pickers (re-filled under the
 /// notification guard so the re-fill is never taken for a selection), and
 /// the two capture fields, which repaint their wire text through
-/// `display_text`. Every caption having changed, the window then
-/// re-measures and resizes to fit the new one — keeping its position, since
-/// the user may have dragged it and a caption change is no reason to move
-/// it. The hotkey status line redraws too, from whatever
+/// `display_text`. A language drawn in another face than the one it replaces
+/// also gets both fonts rebuilt ([`rebuild_fonts`]); between two languages
+/// of one face the fonts stay as they are. Every caption having changed,
+/// the window then re-measures and resizes to fit the new one — keeping its
+/// position, since the user may have dragged it and a caption change is no
+/// reason to move it. The hotkey status line redraws too, from whatever
 /// [`WindowState::hotkey_status_key`] remembers: a fixed message reappears
 /// in the new language, and anything else (an empty line, or a message that
 /// embeds runtime detail no key can rebuild) is cleared rather than left in
@@ -1017,8 +1029,9 @@ fn handle_language_message(hwnd: HWND, wparam: WPARAM) {
         return;
     };
     let mut dpi = 96;
+    let mut face_changed = false;
     with_window_state(|state| {
-        state.lang.set(lang);
+        let previous = state.lang.replace(lang);
         dpi = state.dpi.get();
         let s = strings(lang);
 
@@ -1061,10 +1074,23 @@ fn handle_language_message(hwnd: HWND, wparam: WPARAM) {
             ID_HK_ERROR,
             hotkey_status_text(state.hotkey_status_key.get(), s),
         );
+
+        // After the captions, so a control that redraws on `WM_SETFONT`
+        // already draws the new text in the new face.
+        let face = ui_face(lang);
+        face_changed = face != ui_face(previous);
+        if face_changed {
+            rebuild_fonts(state, dpi, face);
+        }
     });
     // Outside the borrow above: resizing re-enters this window's message
     // handling, and those handlers read the same window state.
     relayout(hwnd, dpi, lang);
+    if face_changed {
+        // The combo's system-default item height is font-driven, as after a
+        // DPI change.
+        configure_combo_height(hwnd);
+    }
 }
 
 /// Reclaims ownership of `lparam`'s `Box<String>` and shows it on the
@@ -1940,7 +1966,7 @@ fn create_settings_window(
     // creation fails here rather than opening a window of unknown size.
     let target = target_monitor()?;
     let dpi = target.dpi;
-    let Some(mut measure) = GdiMeasure::new(dpi) else {
+    let Some(mut measure) = GdiMeasure::new(dpi, lang) else {
         // No last-error read: `GdiMeasure::new` logs and frees on its own way
         // out, so whatever code it left behind is not the one that failed.
         return Err(BrightnessError::windows_api(
@@ -1984,8 +2010,9 @@ fn create_settings_window(
     // Before the window is first shown, so its caption never starts out with
     // the generic icon.
     let icons = set_window_icons(hwnd, dpi);
-    let font_regular = build_font(dpi, FW_NORMAL);
-    let font_bold = build_font(dpi, FW_BOLD);
+    let face = ui_face(lang);
+    let font_regular = build_font(dpi, FW_NORMAL, face);
+    let font_bold = build_font(dpi, FW_BOLD, face);
 
     let state = WindowState {
         hwnd,
@@ -2323,6 +2350,7 @@ mod tests {
     use std::sync::mpsc::{Receiver, channel};
 
     use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::GetObjectW;
     use windows::Win32::UI::Controls::{
         LHITTESTINFO, LIF_ITEMINDEX, LIF_STATE, LIS_FOCUSED, LITEM, LM_GETITEM, LM_HITTEST,
     };
@@ -2330,7 +2358,7 @@ mod tests {
         GetKeyboardState, SetKeyboardState, VIRTUAL_KEY, VK_RETURN, VK_SHIFT, VK_TAB,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, GWL_STYLE, GetWindowLongPtrW, WM_KEYDOWN,
+        BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, GWL_STYLE, GetWindowLongPtrW, WM_GETFONT, WM_KEYDOWN,
         WM_LBUTTONDOWN, WM_LBUTTONUP, WS_POPUP, WS_TABSTOP,
     };
 
@@ -2956,6 +2984,14 @@ mod tests {
             }
             if let Some(state) = WINDOW_STATE.with(|s| s.borrow_mut().take()) {
                 state.palette.destroy();
+                // SAFETY: the window that used these fonts was destroyed just
+                // above, so no control has them selected any more. The
+                // placeholder handles of a host that never built fonts are
+                // null, which `DeleteObject` refuses without harm.
+                unsafe {
+                    let _ = DeleteObject(state.font_regular.get().into());
+                    let _ = DeleteObject(state.font_bold.get().into());
+                }
             }
         }
     }
@@ -3107,5 +3143,55 @@ mod tests {
             host.notify(code, ID_ABOVE, 0);
         }
         assert_eq!(host.opened(), []);
+    }
+
+    // ── Font rebuild ─────────────────────────────────────────────────────
+
+    /// The face of `font`, as the font itself records it.
+    fn face_of(font: HFONT) -> String {
+        let mut logfont = LOGFONTW::default();
+        // SAFETY: `GetObjectW` writes at most the byte count it is given,
+        // which is the size of the `LOGFONTW` local it is pointed at.
+        let written = unsafe {
+            GetObjectW(
+                font.into(),
+                i32::try_from(size_of::<LOGFONTW>()).unwrap(),
+                Some((&raw mut logfont).cast()),
+            )
+        };
+        assert_ne!(written, 0, "not a font: {font:?}");
+        let name = logfont.lfFaceName;
+        let len = name
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(name.len());
+        String::from_utf16_lossy(&name[..len])
+    }
+
+    /// The face `control` draws its text in.
+    fn control_face(control: HWND) -> String {
+        // SAFETY: `WM_GETFONT` takes no parameters and only reads the control.
+        let font = unsafe { SendMessageW(control, WM_GETFONT, None, None) };
+        face_of(HFONT(std::ptr::with_exposed_provenance_mut(
+            font.0.cast_unsigned(),
+        )))
+    }
+
+    #[test]
+    fn a_font_rebuild_moves_the_controls_and_the_window_state_onto_the_new_face() {
+        let host = FooterLinkHost::new();
+        // Twice, so the second pass replaces real fonts and not the host's
+        // placeholders: the controls must not be left on a freed handle.
+        for face in ["Tahoma", "Segoe UI"] {
+            with_window_state(|state| rebuild_fonts(state, 96, face));
+
+            assert_eq!(control_face(host.link), face);
+            assert_eq!(control_face(host.default_button), face);
+            with_window_state(|state| {
+                // What the custom-painted controls draw with.
+                assert_eq!(face_of(state.font_regular.get()), face);
+                assert_eq!(face_of(state.font_bold.get()), face);
+            });
+        }
     }
 }
