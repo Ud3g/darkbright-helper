@@ -1114,17 +1114,12 @@ mod tests {
         ] {
             assert!(draws_one_line(spec_of(id)), "{id} draws one line");
         }
-        let headers = CONTROLS
+        let headers: Vec<&ControlSpec> = CONTROLS
             .iter()
             .filter(|spec| is_section_header(spec.id))
-            .count();
-        assert_eq!(headers, 4);
-        assert!(
-            CONTROLS
-                .iter()
-                .filter(|spec| is_section_header(spec.id))
-                .all(draws_one_line)
-        );
+            .collect();
+        assert_eq!(headers.len(), 4);
+        assert!(headers.into_iter().all(draws_one_line));
         // Separators draw no text, the hints wrap, and edits, spinners,
         // combos, capture fields and pushbuttons draw inside chrome of their
         // own.
@@ -1153,7 +1148,9 @@ mod tests {
             for spec in CONTROLS.iter().filter(|spec| draws_one_line(spec)) {
                 let placed = *plan.get(spec.id).expect("planned");
                 let needed = m.line_height(is_section_header(spec.id));
-                if needed > placed.h {
+                // A measurer that cannot answer reports 0, which every slot
+                // would hold: that has to fail, not pass.
+                if needed <= 0 || needed > placed.h {
                     failures.push(format!(
                         "| {} | {dpi} | {version} | {} | h {} | needs {needed} |",
                         lang.tag(),

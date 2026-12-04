@@ -43,6 +43,7 @@ pub(super) trait TextMeasure {
 
     /// Height of one line of text in the regular or the bold font, in
     /// physical pixels: what a slot that draws a single line has to hold.
+    /// 0 if the font's metrics cannot be read.
     #[cfg_attr(
         not(test),
         expect(
