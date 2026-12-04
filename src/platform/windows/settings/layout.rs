@@ -132,6 +132,29 @@ pub(super) fn is_checkbox(style: u32) -> bool {
     style & BS_TYPEMASK == BS_AUTOCHECKBOX
 }
 
+/// Whether `spec` draws one line of text straight into its own slot, with no
+/// border or inset above and below it — labels, section headers, checkboxes,
+/// the hotkey status line, the footer link row and the version line. Such a
+/// slot has to be at least as tall as its font's line, or the bottom of every
+/// glyph is cut. Edits, spinners, combos, capture fields and pushbuttons draw
+/// inside chrome of their own; the two hints wrap.
+#[must_use]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the layout gate is the only caller; the authored heights are what it checks"
+    )
+)]
+pub(super) fn draws_one_line(spec: &ControlSpec) -> bool {
+    match spec.class {
+        "STATIC" => spec.style != STYLE_SEP && !wraps(spec.id),
+        "SysLink" => true,
+        "BUTTON" => is_checkbox(spec.style),
+        _ => false,
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Control-Specific Style Bits
 // ─────────────────────────────────────────────────────────────────────────────
@@ -220,7 +243,7 @@ pub(super) const CONTROLS: &[ControlSpec] = &[
         x: 12,
         y: 12,
         w: 376,
-        h: 16,
+        h: 18,
         text: Some(TextKey::HeaderGeneral),
         anchor: Anchor::Stretch,
     },
@@ -326,7 +349,7 @@ pub(super) const CONTROLS: &[ControlSpec] = &[
         x: 12,
         y: 138,
         w: 376,
-        h: 16,
+        h: 18,
         text: Some(TextKey::HeaderHotkeys),
         anchor: Anchor::Stretch,
     },
@@ -418,7 +441,7 @@ pub(super) const CONTROLS: &[ControlSpec] = &[
         x: 24,
         y: 292,
         w: 340,
-        h: 16,
+        h: 18,
         text: None,
         anchor: Anchor::Stretch,
     },
@@ -430,7 +453,7 @@ pub(super) const CONTROLS: &[ControlSpec] = &[
         x: 12,
         y: 324,
         w: 376,
-        h: 16,
+        h: 18,
         text: Some(TextKey::HeaderOsd),
         anchor: Anchor::Stretch,
     },
@@ -541,7 +564,7 @@ pub(super) const CONTROLS: &[ControlSpec] = &[
         x: 12,
         y: 422,
         w: 376,
-        h: 16,
+        h: 18,
         text: Some(TextKey::HeaderAdvanced),
         anchor: Anchor::Stretch,
     },

@@ -1759,6 +1759,19 @@ restore-also-failed format (`hotkey_status_restore_also_failed_fmt`), which embe
 strings, and the hotkey thread's own error text shown on its own — an English `BrightnessError`
 message with no length bound.
 
+Heights are authored, not measured, so a second gate holds them to the font: every control that
+draws one line of text straight into its slot — labels, section headers, checkboxes, the hotkey
+status line, the footer link row and the version line — must be at least as tall as the line its
+font draws (the regular or the bold font's `tmHeight`, as the planner's text-measurement port
+reports it), in every language at 96, 120, 144 and 192 DPI. The gate is
+`every_one_line_slot_holds_its_fonts_line_height_in_any_language_at_any_dpi` in
+`settings::plan`; which rows count as one-line is `settings::layout::draws_one_line`. A slot that
+fails gets a taller authored height, never a smaller font. Section headers and the status line
+are 18 px high for this reason: at 16 px they lost the bottom pixel row of Segoe UI at 150 %,
+whose line is 25 px against a 24 px slot. Edits, spinners, combos, capture fields and pushbuttons
+draw inside chrome of their own and are not part of this check; the two hints wrap and have
+their own.
+
 The window remembers which fixed message (if any) that line is currently showing, next to every
 place that sets it, so a live language switch can redraw it instead of leaving it in the language
 it was first shown in. A message the switch cannot reproduce — one that embeds runtime detail,

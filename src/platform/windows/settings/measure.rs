@@ -13,7 +13,7 @@
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, DT_CALCRECT, DT_SINGLELINE, DT_WORDBREAK, DeleteDC, DeleteObject,
-    DrawTextW, FW_BOLD, FW_NORMAL, HDC, HFONT, HGDIOBJ, SelectObject,
+    DrawTextW, FW_BOLD, FW_NORMAL, GetTextMetricsW, HDC, HFONT, HGDIOBJ, SelectObject, TEXTMETRICW,
 };
 use windows::Win32::UI::Controls::{
     BP_CHECKBOX, CBS_UNCHECKEDNORMAL, CloseThemeData, GetThemePartSize, TS_DRAW,
@@ -40,6 +40,17 @@ pub(super) trait TextMeasure {
 
     /// Height of `text` wrapped into `width` physical pixels.
     fn wrapped_height(&mut self, text: &str, bold: bool, width: i32) -> i32;
+
+    /// Height of one line of text in the regular or the bold font, in
+    /// physical pixels: what a slot that draws a single line has to hold.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "test-only accessor; the layout gate is its only caller"
+        )
+    )]
+    fn line_height(&mut self, bold: bool) -> i32;
 
     /// Width of the checkbox indicator glyph the dark-mode painter draws at
     /// this DPI — the width a caption has to sit beside.
@@ -168,6 +179,16 @@ impl TextMeasure for GdiMeasure {
         rect.bottom - rect.top
     }
 
+    fn line_height(&mut self, bold: bool) -> i32 {
+        self.select(bold);
+        let mut metrics = TEXTMETRICW::default();
+        // SAFETY: `self.dc` is the memory DC created in `new`, with the
+        // requested font selected by `select` just above; `metrics` is a
+        // local that outlives the call writing into it.
+        let ok = unsafe { GetTextMetricsW(self.dc, &raw mut metrics) };
+        if ok.as_bool() { metrics.tmHeight } else { 0 }
+    }
+
     fn checkbox_indicator(&mut self) -> i32 {
         // SAFETY: a null window handle asks for the class's own theme data,
         // which needs no window; the handle is closed below on the one path
@@ -259,6 +280,29 @@ mod tests {
             328,
         );
         assert!(wrapped > one_line, "one_line={one_line} wrapped={wrapped}");
+    }
+
+    #[test]
+    fn a_line_is_as_tall_as_a_single_line_caption_measures_and_grows_with_dpi() {
+        // A one-line slot has to hold what `DrawTextW` lays a line out in,
+        // so the line height must agree with a measured caption's height,
+        // in both weights, at every scale.
+        for dpi in [96, 120, 144, 192] {
+            let mut m = GdiMeasure::new(dpi).expect("measure");
+            for bold in [false, true] {
+                let line = m.line_height(bold);
+                let caption = m.wrapped_height("General", bold, 1000);
+                assert_eq!(line, caption, "dpi={dpi} bold={bold}");
+            }
+        }
+        let mut low = GdiMeasure::new(96).expect("measure 96");
+        let mut high = GdiMeasure::new(192).expect("measure 192");
+        assert!(
+            high.line_height(false) > low.line_height(false),
+            "96={} 192={}",
+            low.line_height(false),
+            high.line_height(false)
+        );
     }
 
     #[test]
