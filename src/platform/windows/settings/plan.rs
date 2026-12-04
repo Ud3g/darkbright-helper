@@ -1043,10 +1043,10 @@ mod tests {
 
     #[test]
     fn no_status_line_text_needs_a_second_line_in_any_language_at_any_dpi() {
-        // The status line is one line tall and SS_LEFT wraps, so a message
-        // wider than the line silently loses everything after its first
-        // break. Its text is set at run time, which is why the caption gate
-        // above never sees it.
+        // The status line is one line tall and does not wrap, so a message
+        // wider than the line silently loses everything past its right edge.
+        // Its text is set at run time, which is why the caption gate above
+        // never sees it.
         let mut failures: Vec<String> = Vec::new();
         for (lang, dpi, version) in gate_cases() {
             let mut m = gate_measure(dpi);
