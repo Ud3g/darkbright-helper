@@ -28,6 +28,9 @@ const SEGOE_UI: &str = "Segoe UI";
 /// The face Japanese Windows draws its own interface in.
 const YU_GOTHIC_UI: &str = "Yu Gothic UI";
 
+/// The face Korean Windows draws its own interface in.
+const MALGUN_GOTHIC: &str = "Malgun Gothic";
+
 /// The face `lang`'s text is drawn in: its own if this machine draws a
 /// request for it in that face, [`SEGOE_UI`] otherwise.
 ///
@@ -69,6 +72,7 @@ const fn preferred_face(lang: Lang) -> &'static str {
         | Lang::Greek
         | Lang::Ukrainian => SEGOE_UI,
         Lang::Japanese => YU_GOTHIC_UI,
+        Lang::Korean => MALGUN_GOTHIC,
     }
 }
 
@@ -236,6 +240,7 @@ mod tests {
         for &lang in Lang::ALL {
             let expected = match lang {
                 Lang::Japanese => "Yu Gothic UI",
+                Lang::Korean => "Malgun Gothic",
                 _ => "Segoe UI",
             };
             assert_eq!(ui_face(lang), expected, "{}", lang.tag());
@@ -327,12 +332,26 @@ mod tests {
         );
     }
 
-    /// Every string of `lang`'s table, one after the other.
-    fn table_text(lang: Lang) -> String {
+    /// The strings of `lang`'s table whose field name `keep` accepts, one
+    /// after the other.
+    fn table_text(lang: Lang, keep: impl Fn(&str) -> bool) -> String {
         every_field(strings(lang))
             .into_iter()
+            .filter(|&(name, _)| keep(name))
             .map(|(_, value)| value)
             .collect()
+    }
+
+    fn every_field_name(_: &str) -> bool {
+        true
+    }
+
+    /// Whether the app draws the field itself, in its language's face. The
+    /// tray menu and tooltip (`tray_*`), message boxes (`msgbox_*`) and the
+    /// title bar (`window_title`) are drawn by Windows in the system's font,
+    /// whatever face the language has.
+    fn drawn_in_its_own_face(name: &str) -> bool {
+        !(name.starts_with("tray_") || name.starts_with("msgbox_") || name == "window_title")
     }
 
     /// A language drawn in a face of its own gets none of its text from
@@ -342,14 +361,15 @@ mod tests {
     /// face is not Segoe UI is checked, so a new one is covered by its entry
     /// in `preferred_face`.
     #[test]
-    fn every_character_of_a_table_drawn_in_its_own_face_has_a_glyph_there() {
+    fn every_character_a_table_draws_in_its_own_face_has_a_glyph_there() {
         let mut failures = Vec::new();
         for &lang in Lang::ALL {
             let face = preferred_face(lang);
             if face == SEGOE_UI {
                 continue;
             }
-            let missing = characters_without_a_glyph(face, &table_text(lang));
+            let missing =
+                characters_without_a_glyph(face, &table_text(lang, drawn_in_its_own_face));
             if !missing.is_empty() {
                 failures.push(format!("{} in {face}: {missing:?}", lang.tag()));
             }
@@ -400,13 +420,19 @@ mod tests {
     /// most code points, so a character from the wrong script still renders
     /// and reads plausibly to someone who knows neither; but a Chinese-only
     /// character form has no place in Shift-JIS, and the reverse holds for
-    /// the Chinese code pages. The `match` has no wildcard arm, so a new
-    /// language fails to compile here until it is given an answer.
+    /// the Chinese code pages. Korean's UHC holds Hangul and only the Hanja
+    /// forms Korean uses, so it flags a Chinese-only form as well. The
+    /// `match` has no wildcard arm, so a new language fails to compile here
+    /// until it is given an answer.
     fn legacy_code_page(lang: Lang) -> Option<CodePage> {
         match lang {
             Lang::Japanese => Some(CodePage {
                 id: 932,
                 name: "Shift-JIS",
+            }),
+            Lang::Korean => Some(CodePage {
+                id: 949,
+                name: "UHC",
             }),
             Lang::English
             | Lang::German
@@ -449,6 +475,10 @@ mod tests {
         assert_eq!(characters_outside_code_page(932, "设定"), ['设']);
         // Hangul has none either.
         assert_eq!(characters_outside_code_page(932, "설정"), ['설', '정']);
+        // Hangul syllables, Korean spacing and punctuation are UHC; the
+        // Simplified 设 is not.
+        assert_eq!(characters_outside_code_page(949, "밝기 설정, 키."), []);
+        assert_eq!(characters_outside_code_page(949, "设定"), ['设']);
     }
 
     /// Every character a table adds to the English one belongs to its own
@@ -458,14 +488,14 @@ mod tests {
     /// no legacy encoding, so they are not asked about.
     #[test]
     fn every_character_a_table_adds_to_english_is_in_its_languages_code_page() {
-        let english = table_text(Lang::English);
+        let english = table_text(Lang::English, every_field_name);
         let mut failures = Vec::new();
         for (lang, code_page) in Lang::ALL
             .iter()
             .filter_map(|&lang| legacy_code_page(lang).map(|page| (lang, page)))
         {
             let CodePage { id, name } = code_page;
-            let own: String = table_text(lang)
+            let own: String = table_text(lang, every_field_name)
                 .chars()
                 .filter(|&c| !english.contains(c))
                 .collect();

@@ -14,6 +14,12 @@ history lives in the git log.
   line is in one font. Like the other languages apart from English and German,
   the translation was produced with LLMs and has not been read by a native
   speaker; corrections are welcome.
+- The interface is available in Korean. On a Windows whose display language is
+  Korean the app starts in it; anyone else can pick 한국어 under Language in
+  the settings. The settings window and the OSD error message are drawn in
+  Malgun Gothic, the font Windows uses for its own Korean interface. Like
+  Japanese, the translation was produced with LLMs and has not been read by a
+  native speaker; corrections are welcome.
 
 ### Changed
 

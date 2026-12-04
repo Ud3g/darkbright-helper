@@ -26,6 +26,7 @@ fn every_language_variant_appears_in_all() {
         Lang::Greek,
         Lang::Ukrainian,
         Lang::Japanese,
+        Lang::Korean,
     ] {
         let listed = match lang {
             Lang::English => Lang::ALL.contains(&Lang::English),
@@ -44,6 +45,7 @@ fn every_language_variant_appears_in_all() {
             Lang::Greek => Lang::ALL.contains(&Lang::Greek),
             Lang::Ukrainian => Lang::ALL.contains(&Lang::Ukrainian),
             Lang::Japanese => Lang::ALL.contains(&Lang::Japanese),
+            Lang::Korean => Lang::ALL.contains(&Lang::Korean),
         };
         assert!(listed, "{lang:?} is missing from Lang::ALL");
     }
@@ -212,6 +214,7 @@ fn each_language_has_its_tag_and_native_name() {
         (Lang::Greek, "el", "Ελληνικά"),
         (Lang::Ukrainian, "uk", "Українська"),
         (Lang::Japanese, "ja", "日本語"),
+        (Lang::Korean, "ko", "한국어"),
     ] {
         assert_eq!(lang.tag(), tag);
         assert_eq!(lang.native_name(), name);
@@ -503,6 +506,28 @@ const JAPANESE_SAME_AS_ENGLISH: &[&str] = &[
     "unit_percent_opacity",
 ];
 
+// Korean keeps the English key names Microsoft's Korean style guide uses in
+// shortcuts, and for Insert and Delete, which it does not list, the names Korean
+// key caps show. The arrows, Space and Backspace are written in Hangul, and
+// Page Up / Page Down with a space, so they are not listed. The millisecond unit
+// is the symbol because the spelled-out unit does not fit its slot.
+const KOREAN_SAME_AS_ENGLISH: &[&str] = &[
+    "key_mod_ctrl",
+    "key_mod_alt",
+    "key_mod_shift",
+    "key_mod_win",
+    "key_separator",
+    "key_home",
+    "key_end",
+    "key_insert",
+    "key_delete",
+    "key_tab",
+    "key_enter",
+    "unit_percent_step",
+    "unit_milliseconds",
+    "unit_percent_opacity",
+];
+
 /// Fields a language deliberately leaves identical to English. A field that
 /// matches English without being listed here is most likely one nobody
 /// translated. The `match` has no wildcard arm, so a new language fails to
@@ -525,6 +550,7 @@ fn same_as_english(lang: Lang) -> &'static [&'static str] {
         Lang::Greek => GREEK_SAME_AS_ENGLISH,
         Lang::Ukrainian => UKRAINIAN_SAME_AS_ENGLISH,
         Lang::Japanese => JAPANESE_SAME_AS_ENGLISH,
+        Lang::Korean => KOREAN_SAME_AS_ENGLISH,
     }
 }
 
@@ -626,6 +652,8 @@ fn lookup_matches_whole_tags_case_insensitively() {
     assert_eq!(Lang::lookup("en"), Some(Lang::English));
     assert_eq!(Lang::lookup("ja"), Some(Lang::Japanese));
     assert_eq!(Lang::lookup("JA"), Some(Lang::Japanese));
+    assert_eq!(Lang::lookup("ko"), Some(Lang::Korean));
+    assert_eq!(Lang::lookup("KO"), Some(Lang::Korean));
     assert_eq!(Lang::lookup("th"), None);
     assert_eq!(Lang::lookup(""), None);
 }
@@ -636,6 +664,7 @@ fn lookup_truncates_subtags_from_the_right() {
     assert_eq!(Lang::lookup("de-AT-1901"), Some(Lang::German));
     assert_eq!(Lang::lookup("en-GB"), Some(Lang::English));
     assert_eq!(Lang::lookup("ja-JP"), Some(Lang::Japanese));
+    assert_eq!(Lang::lookup("ko-KR"), Some(Lang::Korean));
     assert_eq!(Lang::lookup("th-TH"), None);
     // Every pt-* tag resolves to the one shipped Portuguese table (Brazilian
     // Portuguese), pt-PT included — see `Lang::Portuguese`'s doc comment.
@@ -659,6 +688,10 @@ fn from_preferences_takes_the_first_shipped_language() {
     assert_eq!(
         Lang::from_preferences(&prefs(&["ja-JP", "en-US"])),
         Lang::Japanese
+    );
+    assert_eq!(
+        Lang::from_preferences(&prefs(&["ko-KR", "en-US"])),
+        Lang::Korean
     );
     assert_eq!(
         Lang::from_preferences(&prefs(&["de-CH", "en"])),
@@ -689,6 +722,10 @@ fn language_setting_parses_system_and_shipped_tags_only() {
     assert_eq!(
         LanguageSetting::parse("ja-JP"),
         Some(LanguageSetting::Fixed(Lang::Japanese))
+    );
+    assert_eq!(
+        LanguageSetting::parse("ko-KR"),
+        Some(LanguageSetting::Fixed(Lang::Korean))
     );
     assert_eq!(LanguageSetting::parse("th"), None);
     assert_eq!(LanguageSetting::parse("Deutsch"), None);

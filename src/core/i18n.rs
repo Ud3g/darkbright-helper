@@ -25,6 +25,7 @@ mod fr;
 mod id;
 mod it;
 mod ja;
+mod ko;
 mod nl;
 mod pl;
 mod pt;
@@ -73,6 +74,8 @@ pub enum Lang {
     Ukrainian,
     /// Japanese.
     Japanese,
+    /// Korean.
+    Korean,
 }
 
 impl Lang {
@@ -97,6 +100,7 @@ impl Lang {
         Lang::Russian,
         Lang::Ukrainian,
         Lang::Japanese,
+        Lang::Korean,
     ];
 
     /// The BCP-47 tag identifying this language: what `config.json` stores
@@ -121,6 +125,7 @@ impl Lang {
             Lang::Greek => "el",
             Lang::Ukrainian => "uk",
             Lang::Japanese => "ja",
+            Lang::Korean => "ko",
         }
     }
 
@@ -145,6 +150,7 @@ impl Lang {
             Lang::Greek => "Ελληνικά",
             Lang::Ukrainian => "Українська",
             Lang::Japanese => "日本語",
+            Lang::Korean => "한국어",
         }
     }
 
@@ -718,6 +724,7 @@ pub fn strings(lang: Lang) -> &'static Strings {
         Lang::Greek => &el::GREEK,
         Lang::Ukrainian => &uk::UKRAINIAN,
         Lang::Japanese => &ja::JAPANESE,
+        Lang::Korean => &ko::KOREAN,
     }
 }
 
