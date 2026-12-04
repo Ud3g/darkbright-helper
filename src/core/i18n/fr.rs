@@ -36,6 +36,8 @@ pub(crate) static FRENCH: Strings = Strings {
     tray_tip_hotkeys_stopped: "raccourcis arrêtés",
     tray_tip_hotkey_change_failed: "raccourci non appliqué",
     tray_tip_file_logging_off: "fichier journal inactif",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC non disponible — appuyez sur un raccourci de luminosité pour réessayer",
     tray_warn_monitor_unresponsive: "⚠ L’écran ne répond pas — redémarrez l’application si le problème persiste",

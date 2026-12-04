@@ -37,6 +37,8 @@ pub(crate) static RUSSIAN: Strings = Strings {
     tray_tip_hotkeys_stopped: "сочетания клавиш не работают",
     tray_tip_hotkey_change_failed: "сочетание клавиш не изменено",
     tray_tip_file_logging_off: "файл журнала недоступен",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC недоступен — нажмите сочетание клавиш яркости, чтобы попробовать еще раз",
     tray_warn_monitor_unresponsive: "⚠ Монитор не отвечает — если проблема не исчезнет, перезапустите приложение",

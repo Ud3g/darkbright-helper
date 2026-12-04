@@ -42,6 +42,8 @@ pub(crate) static DUTCH: Strings = Strings {
     tray_tip_hotkeys_stopped: "sneltoetsen gestopt",
     tray_tip_hotkey_change_failed: "sneltoets niet gewijzigd",
     tray_tip_file_logging_off: "logboekbestand uit",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC niet beschikbaar — druk op een helderheidssneltoets om het opnieuw te proberen",
     tray_warn_monitor_unresponsive: "⚠ Beeldscherm reageert niet — start de app opnieuw als dit aanhoudt",

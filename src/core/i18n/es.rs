@@ -37,6 +37,8 @@ pub(crate) static SPANISH: Strings = Strings {
     tray_tip_hotkeys_stopped: "atajos detenidos",
     tray_tip_hotkey_change_failed: "error al cambiar el atajo",
     tray_tip_file_logging_off: "sin archivo de registro",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC no disponible — presionar un atajo de brillo para volver a intentarlo",
     tray_warn_monitor_unresponsive: "⚠ El monitor no responde — reiniciar la aplicación si el problema persiste",

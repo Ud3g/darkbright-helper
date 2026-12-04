@@ -38,6 +38,8 @@ pub(crate) static POLISH: Strings = Strings {
     tray_tip_hotkeys_stopped: "skróty nie działają",
     tray_tip_hotkey_change_failed: "nie udało się zmienić skrótu",
     tray_tip_file_logging_off: "brak pliku dziennika",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC niedostępny — naciśnij klawisz skrótu jasności, aby spróbować ponownie",
     tray_warn_monitor_unresponsive: "⚠ Monitor nie odpowiada — jeśli to się powtarza, uruchom ponownie aplikację",

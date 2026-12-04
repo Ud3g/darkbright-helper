@@ -14,6 +14,8 @@ pub(crate) static ENGLISH: Strings = Strings {
     tray_tip_hotkeys_stopped: "hotkeys stopped",
     tray_tip_hotkey_change_failed: "hotkey change failed",
     tray_tip_file_logging_off: "file logging off",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC unavailable — press a brightness hotkey to retry",
     tray_warn_monitor_unresponsive: "⚠ Monitor not responding — restart the app if this persists",

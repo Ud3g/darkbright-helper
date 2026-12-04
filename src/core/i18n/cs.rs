@@ -39,6 +39,8 @@ pub(crate) static CZECH: Strings = Strings {
     tray_tip_hotkeys_stopped: "klávesové zkratky nefungují",
     tray_tip_hotkey_change_failed: "změna zkratky se nepovedla",
     tray_tip_file_logging_off: "zápis protokolu vypnutý",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC není k\u{a0}dispozici — zkuste to znovu stisknutím klávesové zkratky jasu",
     tray_warn_monitor_unresponsive: "⚠ Monitor neodpovídá — pokud potíže trvají, restartujte aplikaci",

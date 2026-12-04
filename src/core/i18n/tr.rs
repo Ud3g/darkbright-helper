@@ -38,6 +38,8 @@ pub(crate) static TURKISH: Strings = Strings {
     tray_tip_hotkeys_stopped: "kısayol tuşları durdu",
     tray_tip_hotkey_change_failed: "kısayol tuşu değiştirilemedi",
     tray_tip_file_logging_off: "günlük dosyası açılamadı",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC kullanılamıyor — yeniden denemek için bir parlaklık kısayol tuşuna basın",
     tray_warn_monitor_unresponsive: "⚠ Monitör yanıt vermiyor — sorun devam ederse uygulamayı yeniden başlatın",

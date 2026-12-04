@@ -32,7 +32,8 @@
 //! headers and status fragments (~음/~됨/실패); half-width punctuation; a parenthesis attaches
 //! to the preceding Korean word without a space; spaces between words per standard
 //! 띄어쓰기 and around half-width alphanumerics as in Microsoft UI (`Windows 시작 시 실행`);
-//! no particle after a placeholder; U+2026 ellipsis kept from the source.
+//! no particle after a placeholder; U+2026 ellipsis kept from the source. The degraded tooltip
+//! keeps English's " – " and ", ": Korean writes a comma and space between list items.
 
 use super::Strings;
 
@@ -45,6 +46,8 @@ pub(crate) static KOREAN: Strings = Strings {
     tray_tip_hotkeys_stopped: "바로 가기 키 중지됨",
     tray_tip_hotkey_change_failed: "바로 가기 키 변경 실패",
     tray_tip_file_logging_off: "로그 파일 기록 꺼짐",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC를 사용할 수 없음 — 밝기 바로 가기 키를 눌러 다시 시도하세요",
     tray_warn_monitor_unresponsive: "⚠ 모니터 응답 없음 — 문제가 계속되면 앱을 다시 시작하세요",

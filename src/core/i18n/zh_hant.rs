@@ -30,6 +30,8 @@
 //! half-width space after them; a half-width space between Chinese and half-width alphanumerics
 //! and outside ( ); none inside ( ) or around full-width marks. The guide rules out the em dash;
 //! the tray rows keep it for their shared "state — action" shape. U+2026 kept from the source.
+//! The degraded tooltip joins its warnings, which are whole clauses, with ， and follows the
+//! product name with ": " instead of the dash English uses there.
 
 use super::Strings;
 
@@ -42,6 +44,8 @@ pub(crate) static TRADITIONAL_CHINESE: Strings = Strings {
     tray_tip_hotkeys_stopped: "快速鍵已停止",
     tray_tip_hotkey_change_failed: "無法變更快速鍵",
     tray_tip_file_logging_off: "無法寫入記錄檔",
+    tray_tip_lead: ": ",
+    tray_tip_separator: "，",
 
     tray_warn_ddc_unavailable: "⚠ 無法使用 DDC — 請按亮度快速鍵重試",
     tray_warn_monitor_unresponsive: "⚠ 螢幕沒有回應 — 如果持續發生，請重新啟動應用程式",

@@ -44,6 +44,8 @@ pub(crate) static GREEK: Strings = Strings {
     tray_tip_hotkeys_stopped: "διακοπή συντομεύσεων",
     tray_tip_hotkey_change_failed: "αποτυχία αλλαγής συντόμευσης",
     tray_tip_file_logging_off: "χωρίς αρχείο καταγραφής",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ Το DDC δεν είναι διαθέσιμο — πατήστε μια συντόμευση φωτεινότητας για νέα προσπάθεια",
     tray_warn_monitor_unresponsive: "⚠ Η οθόνη δεν αποκρίνεται — αν συνεχιστεί, επανεκκινήστε την εφαρμογή",

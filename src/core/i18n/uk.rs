@@ -40,6 +40,8 @@ pub(crate) static UKRAINIAN: Strings = Strings {
     tray_tip_hotkeys_stopped: "сполучення клавіш не діють",
     tray_tip_hotkey_change_failed: "сполучення клавіш не змінено",
     tray_tip_file_logging_off: "файл журналу недоступний",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC недоступний — натисніть сполучення клавіш яскравості, щоб повторити спробу",
     tray_warn_monitor_unresponsive: "⚠ Монітор не відповідає — якщо це триватиме, перезапустіть програму",

@@ -265,7 +265,13 @@ fn all_is_sorted_by_native_name() {
     assert_eq!(names, sorted, "Lang::ALL must stay in native-name order");
 }
 
+// Each list below except the Japanese and the two Chinese ones starts with the
+// degraded tooltip's lead and separator: Latin, Cyrillic and Greek text and
+// Korean also put a dash after the product name and a comma and space between
+// warnings.
 const GERMAN_SAME_AS_ENGLISH: &[&str] = &[
+    "tray_tip_lead",
+    "tray_tip_separator",
     "header_hotkeys",
     "key_mod_alt",
     "key_mod_win",
@@ -280,6 +286,8 @@ const GERMAN_SAME_AS_ENGLISH: &[&str] = &[
 ];
 
 const FRENCH_SAME_AS_ENGLISH: &[&str] = &[
+    "tray_tip_lead",
+    "tray_tip_separator",
     "key_mod_ctrl",
     "key_mod_alt",
     "key_mod_win",
@@ -293,6 +301,8 @@ const FRENCH_SAME_AS_ENGLISH: &[&str] = &[
 ];
 
 const PORTUGUESE_SAME_AS_ENGLISH: &[&str] = &[
+    "tray_tip_lead",
+    "tray_tip_separator",
     "key_mod_ctrl",
     "key_mod_alt",
     "key_mod_shift",
@@ -316,6 +326,8 @@ const PORTUGUESE_SAME_AS_ENGLISH: &[&str] = &[
 // stays a separate const rather than a shared reference that would make a
 // future correction to either list silently change both.
 const VIETNAMESE_SAME_AS_ENGLISH: &[&str] = &[
+    "tray_tip_lead",
+    "tray_tip_separator",
     "key_mod_ctrl",
     "key_mod_alt",
     "key_mod_shift",
@@ -336,6 +348,8 @@ const VIETNAMESE_SAME_AS_ENGLISH: &[&str] = &[
 ];
 
 const SPANISH_SAME_AS_ENGLISH: &[&str] = &[
+    "tray_tip_lead",
+    "tray_tip_separator",
     "header_general",
     "key_mod_ctrl",
     "key_mod_alt",
@@ -350,6 +364,8 @@ const SPANISH_SAME_AS_ENGLISH: &[&str] = &[
 ];
 
 const INDONESIAN_SAME_AS_ENGLISH: &[&str] = &[
+    "tray_tip_lead",
+    "tray_tip_separator",
     "key_mod_ctrl",
     "key_mod_alt",
     "key_mod_shift",
@@ -371,6 +387,8 @@ const INDONESIAN_SAME_AS_ENGLISH: &[&str] = &[
 ];
 
 const RUSSIAN_SAME_AS_ENGLISH: &[&str] = &[
+    "tray_tip_lead",
+    "tray_tip_separator",
     "key_mod_ctrl",
     "key_mod_alt",
     "key_mod_shift",
@@ -387,6 +405,8 @@ const RUSSIAN_SAME_AS_ENGLISH: &[&str] = &[
 ];
 
 const TURKISH_SAME_AS_ENGLISH: &[&str] = &[
+    "tray_tip_lead",
+    "tray_tip_separator",
     "key_mod_ctrl",
     "key_mod_alt",
     "key_mod_shift",
@@ -403,6 +423,8 @@ const TURKISH_SAME_AS_ENGLISH: &[&str] = &[
 ];
 
 const ITALIAN_SAME_AS_ENGLISH: &[&str] = &[
+    "tray_tip_lead",
+    "tray_tip_separator",
     "key_mod_ctrl",
     "key_mod_alt",
     "key_mod_win",
@@ -418,6 +440,8 @@ const ITALIAN_SAME_AS_ENGLISH: &[&str] = &[
 ];
 
 const DUTCH_SAME_AS_ENGLISH: &[&str] = &[
+    "tray_tip_lead",
+    "tray_tip_separator",
     "key_mod_ctrl",
     "key_mod_alt",
     "key_mod_shift",
@@ -438,6 +462,8 @@ const DUTCH_SAME_AS_ENGLISH: &[&str] = &[
 ];
 
 const POLISH_SAME_AS_ENGLISH: &[&str] = &[
+    "tray_tip_lead",
+    "tray_tip_separator",
     "key_mod_ctrl",
     "key_mod_alt",
     "key_mod_shift",
@@ -459,6 +485,8 @@ const POLISH_SAME_AS_ENGLISH: &[&str] = &[
 ];
 
 const CZECH_SAME_AS_ENGLISH: &[&str] = &[
+    "tray_tip_lead",
+    "tray_tip_separator",
     "key_mod_ctrl",
     "key_mod_alt",
     "key_mod_shift",
@@ -479,6 +507,8 @@ const CZECH_SAME_AS_ENGLISH: &[&str] = &[
 ];
 
 const GREEK_SAME_AS_ENGLISH: &[&str] = &[
+    "tray_tip_lead",
+    "tray_tip_separator",
     "key_mod_ctrl",
     "key_mod_alt",
     "key_mod_shift",
@@ -499,6 +529,8 @@ const GREEK_SAME_AS_ENGLISH: &[&str] = &[
 ];
 
 const UKRAINIAN_SAME_AS_ENGLISH: &[&str] = &[
+    "tray_tip_lead",
+    "tray_tip_separator",
     "key_mod_ctrl",
     "key_mod_alt",
     "key_mod_shift",
@@ -544,6 +576,8 @@ const JAPANESE_SAME_AS_ENGLISH: &[&str] = &[
 // Page Up / Page Down with a space, so they are not listed. The millisecond unit
 // is the symbol because the spelled-out unit does not fit its slot.
 const KOREAN_SAME_AS_ENGLISH: &[&str] = &[
+    "tray_tip_lead",
+    "tray_tip_separator",
     "key_mod_ctrl",
     "key_mod_alt",
     "key_mod_shift",

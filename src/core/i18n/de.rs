@@ -15,6 +15,8 @@ pub(crate) static GERMAN: Strings = Strings {
     tray_tip_hotkeys_stopped: "Hotkeys gestoppt",
     tray_tip_hotkey_change_failed: "Hotkey-Änderung fehlgeschlagen",
     tray_tip_file_logging_off: "Dateiprotokoll aus",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC nicht verfügbar — Helligkeits-Hotkey drücken, um es erneut zu versuchen",
     tray_warn_monitor_unresponsive: "⚠ Monitor antwortet nicht — App neu starten, falls das anhält",

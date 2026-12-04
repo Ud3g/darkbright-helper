@@ -36,6 +36,8 @@ pub(crate) static VIETNAMESE: Strings = Strings {
     tray_tip_hotkeys_stopped: "phím tắt ngừng hoạt động",
     tray_tip_hotkey_change_failed: "không đổi được phím tắt",
     tray_tip_file_logging_off: "không ghi được tệp nhật ký",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC không khả dụng — nhấn một phím tắt độ sáng để thử lại",
     tray_warn_monitor_unresponsive: "⚠ Màn hình không phản hồi — khởi động lại ứng dụng nếu vẫn còn sự cố",
