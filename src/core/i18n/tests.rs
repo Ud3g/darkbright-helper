@@ -265,10 +265,8 @@ fn all_is_sorted_by_native_name() {
     assert_eq!(names, sorted, "Lang::ALL must stay in native-name order");
 }
 
-// Each list below except the Japanese and the two Chinese ones starts with the
-// degraded tooltip's lead and separator: Latin, Cyrillic and Greek text and
-// Korean also put a dash after the product name and a comma and space between
-// warnings.
+// Every list but the Japanese and Chinese ones starts with the tooltip's lead and
+// separator: Korean and the Latin, Cyrillic and Greek scripts write them as English does.
 const GERMAN_SAME_AS_ENGLISH: &[&str] = &[
     "tray_tip_lead",
     "tray_tip_separator",

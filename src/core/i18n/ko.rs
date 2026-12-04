@@ -32,8 +32,7 @@
 //! headers and status fragments (~음/~됨/실패); half-width punctuation; a parenthesis attaches
 //! to the preceding Korean word without a space; spaces between words per standard
 //! 띄어쓰기 and around half-width alphanumerics as in Microsoft UI (`Windows 시작 시 실행`);
-//! no particle after a placeholder; U+2026 ellipsis kept from the source. The degraded tooltip
-//! keeps English's " – " and ", ": Korean writes a comma and space between list items.
+//! no particle after a placeholder; U+2026 ellipsis kept from the source.
 
 use super::Strings;
 

@@ -29,8 +29,7 @@
 //! spaced English terms (ログ ファイル); long vowel for -er/-or/-ar and for words under four
 //! characters (モニター, フォルダー, キー, but エントリ); U+2026 ellipsis kept from the source.
 //! Polite です/ます in messages and hints; dictionary or noun forms in labels and commands.
-//! The degraded tooltip joins its warnings with 、 and follows the product name with a
-//! half-width colon and space, not the dash and Latin comma English uses there.
+//! The tooltip puts a colon, not a dash, after the product name: the guide avoids the dash.
 
 use super::Strings;
 

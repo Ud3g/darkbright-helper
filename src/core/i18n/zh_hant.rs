@@ -30,8 +30,7 @@
 //! half-width space after them; a half-width space between Chinese and half-width alphanumerics
 //! and outside ( ); none inside ( ) or around full-width marks. The guide rules out the em dash;
 //! the tray rows keep it for their shared "state — action" shape. U+2026 kept from the source.
-//! The degraded tooltip joins its warnings, which are whole clauses, with ， and follows the
-//! product name with ": " instead of the dash English uses there.
+//! Tooltip warnings are whole clauses, so they are joined with ， rather than 、.
 
 use super::Strings;
 

@@ -27,9 +27,8 @@
 //! Typography: the guide's software set: full-width ，。、；, half-width : ? ( ) - and U+2026;
 //! a space after : and ? when text follows; a half-width space between Chinese and Latin
 //! letters, digits or placeholders, none between ( ) and Chinese. The em dash, which the
-//! guide discourages, is kept only in the tray warnings' "state — action" shape. The degraded
-//! tooltip joins its warnings, which are whole clauses, with ， and follows the product name
-//! with ": " instead of the dash English uses there.
+//! guide discourages, is kept only in the tray warnings' "state — action" shape. Tooltip
+//! warnings are whole clauses, so they are joined with ， rather than 、.
 
 use super::Strings;
 

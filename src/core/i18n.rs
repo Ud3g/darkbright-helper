@@ -346,11 +346,9 @@ pub struct Strings {
     pub tray_tip_hotkey_change_failed: &'static str,
     /// Tooltip fragment: the log file could not be opened.
     pub tray_tip_file_logging_off: &'static str,
-    /// Placed between the product name and the first fragment of a degraded
-    /// tooltip: `darkbright-helper – DDC unavailable` in English.
+    /// Between the product name and the first fragment (English: ` – `).
     pub tray_tip_lead: &'static str,
-    /// Placed between two fragments of a degraded tooltip: the `, ` in
-    /// `DDC unavailable, hotkeys stopped`.
+    /// Between two fragments (English: `, `).
     pub tray_tip_separator: &'static str,
 
     // --- Tray warning rows ---
