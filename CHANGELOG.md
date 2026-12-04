@@ -5,6 +5,16 @@ history lives in the git log.
 
 ## [Unreleased]
 
+### Added
+
+- The interface is available in Japanese. On a Windows whose display language
+  is Japanese the app starts in it; anyone else can pick 日本語 under Language
+  in the settings. The settings window and the OSD error message are drawn in
+  Yu Gothic UI, the font Windows uses for its own Japanese interface, so every
+  line is in one font. Like the other languages apart from English and German,
+  the translation was produced with LLMs and has not been read by a native
+  speaker; corrections are welcome.
+
 ### Changed
 
 - The executable is about a third the size it was: 1.0 MB, down from 3.0 MB. The
