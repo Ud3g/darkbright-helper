@@ -76,9 +76,7 @@ pub(super) trait TextMeasure {
 /// Owns a memory device context and the two dialog fonts, which is why it
 /// needs no window: a plan can therefore be computed before the settings
 /// window is created, and the CI gate can run without one at all. Measured
-/// widths from a memory DC match a screen DC's. The fonts are built in the
-/// face [`ui_face`] answers for the language, the same one the window's own
-/// fonts are built in, so a plan is measured in what the window then draws.
+/// widths from a memory DC match a screen DC's.
 pub(super) struct GdiMeasure {
     dc: HDC,
     regular: HFONT,

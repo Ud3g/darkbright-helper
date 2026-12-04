@@ -229,9 +229,8 @@ const BASE_FONT_POINT_SIZE: i32 = 9;
 /// every control, `FW_BOLD` for the four section-header labels — a plain
 /// `WM_SETFONT` with the regular font would render "bold" labels as
 /// ordinary text, defeating the group-box-caption substitute the module doc
-/// comment describes). `face` is what [`ui_face`] answers for the language
-/// the window shows, so the window draws in the face its layout was
-/// measured in.
+/// comment describes). `face` is [`ui_face`]'s answer for the window's
+/// language.
 pub(super) fn build_font(dpi: u32, weight: FONT_WEIGHT, face: &str) -> HFONT {
     let logfont = LOGFONTW {
         lfHeight: font_height_for_dpi(BASE_FONT_POINT_SIZE, dpi),
@@ -923,15 +922,12 @@ fn handle_dpichanged(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
 /// what a DPI change does for the new size and a language switch for a
 /// language drawn in another face.
 ///
-/// The new handles are swapped into [`WindowState`] first, so a paint
-/// reentered synchronously from the `WM_SETFONT`/redraw below — the checkbox
-/// custom-draw, the combo, the capture fields, all of which read the
-/// `WindowState` font directly rather than a control's own stored one —
-/// already sees the new handle, never a stale one. Then `WM_SETFONT` goes to
-/// every control. The old handles are freed only after that loop finishes:
-/// GDI requires a font stay alive as long as any control still has it
-/// selected, and by that point nothing does — every reader has already moved
-/// on to the new handle.
+/// The new handles are swapped into [`WindowState`] before `WM_SETFONT` goes
+/// to any control, so a paint reentered synchronously from that message —
+/// the checkbox custom-draw, the combo, the capture fields, all of which
+/// read the `WindowState` font directly rather than a control's own stored
+/// one — already sees the new handle, never a stale one. The old handles are
+/// freed last.
 ///
 /// Every measurement taken in the old fonts is stale afterwards; the caller
 /// follows up with [`relayout`] and [`configure_combo_height`].
@@ -1087,8 +1083,6 @@ fn handle_language_message(hwnd: HWND, wparam: WPARAM) {
     // handling, and those handlers read the same window state.
     relayout(hwnd, dpi, lang);
     if face_changed {
-        // The combo's system-default item height is font-driven, as after a
-        // DPI change.
         configure_combo_height(hwnd);
     }
 }
