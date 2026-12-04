@@ -90,9 +90,30 @@ pub(super) struct Plan {
     /// The DPI every number above is in, carried so a consumer resizing a
     /// window from this plan cannot pair it with a different one.
     pub(super) dpi: u32,
+    /// Captions the planner broke into lines itself, by control id. The
+    /// window shows these in place of the table's text, so what it draws is
+    /// what was measured. Empty unless [`wraps_only_at_spaces`] holds for
+    /// the language.
+    pub(super) prewrapped: Vec<(u16, String)>,
 }
 
 impl Plan {
+    /// The caption the planner broke into lines for `id`, if it did.
+    #[must_use]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "test-only accessor; the window walks the whole list"
+        )
+    )]
+    pub(super) fn prewrapped(&self, id: u16) -> Option<&str> {
+        self.prewrapped
+            .iter()
+            .find(|(control, _)| *control == id)
+            .map(|(_, text)| text.as_str())
+    }
+
     /// The placement of `id`, or `None` if the table has no such control.
     #[must_use]
     #[cfg_attr(
@@ -115,6 +136,52 @@ fn caption<'a>(spec: &ControlSpec, lang: Lang, version_text: &'a str) -> &'a str
         return version_text;
     }
     spec.text.map_or("", |key| strings(lang).get(key))
+}
+
+/// Whether a wrapping hint in `lang` is broken into lines by the planner, at
+/// spaces only, instead of by GDI.
+///
+/// GDI's word break may end a line between any two Hangul syllables, which
+/// cuts Korean words in half; Korean separates words with spaces and keeps
+/// each word whole. Chinese and Japanese break between characters by
+/// convention, and every other language already breaks at spaces in GDI.
+fn wraps_only_at_spaces(lang: Lang) -> bool {
+    matches!(lang, Lang::Korean)
+}
+
+/// `text` broken at spaces into lines no wider than `width`, joined by
+/// `\r\n`, each line taking as many words as fit. A word wider than `width`
+/// gets a line of its own, where GDI's word break still splits it rather
+/// than let it overflow.
+fn wrap_at_spaces(text: &str, width: i32, m: &mut impl TextMeasure) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        match lines.last_mut() {
+            Some(line) if m.text_width(&format!("{line} {word}"), false) <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    lines.join("\r\n")
+}
+
+/// Height a wrapping hint needs at `width`, and the caption the planner
+/// broke into lines for it when `lang` [wraps only at
+/// spaces](wraps_only_at_spaces); `None` leaves the breaking to GDI.
+fn hint_height(
+    text: &str,
+    lang: Lang,
+    width: i32,
+    m: &mut impl TextMeasure,
+) -> (i32, Option<String>) {
+    if wraps_only_at_spaces(lang) {
+        let wrapped = wrap_at_spaces(text, width, m);
+        (m.wrapped_height(&wrapped, false, width), Some(wrapped))
+    } else {
+        (m.wrapped_height(text, false, width), None)
+    }
 }
 
 /// Gap between a label column and the control beside it. 6 px in the
@@ -393,6 +460,7 @@ pub(super) fn plan_layout(
     // A hint that needs more lines than its authored height allows pushes
     // every later row, and the window's own height, down by what it grew.
     let mut y_offset = 0;
+    let mut prewrapped = Vec::new();
     let controls = CONTROLS
         .iter()
         .map(|spec| {
@@ -452,7 +520,10 @@ pub(super) fn plan_layout(
                 // authored one. Grow only: a wider window wraps a hint onto
                 // fewer lines, and a window that got shorter because a
                 // translation was terse would be more surprise than gain.
-                let needed = m.wrapped_height(caption(spec, lang, version_text), false, w);
+                let (needed, wrapped) = hint_height(caption(spec, lang, version_text), lang, w, m);
+                if let Some(wrapped) = wrapped {
+                    prewrapped.push((spec.id, wrapped));
+                }
                 let delta = (needed - height).max(0);
                 height += delta;
                 y_offset += delta;
@@ -472,6 +543,7 @@ pub(super) fn plan_layout(
         client_w,
         client_h: scale_dimension(BASE_WINDOW_HEIGHT, dpi) + y_offset,
         dpi,
+        prewrapped,
     }
 }
 
@@ -485,8 +557,8 @@ mod tests {
     use super::super::layout::{
         ID_CLOSE, ID_HK_DOWN, ID_HK_ERROR, ID_HK_HINT, ID_HK_UP, ID_LABEL_HK_UP,
         ID_LABEL_LOG_LEVEL, ID_LABEL_STEP_UNIT, ID_LANGUAGE, ID_LINK_CONFIG, ID_LOG_CHECK,
-        ID_LOG_LEVEL, ID_RESTORE, ID_SEP_GENERAL, ID_STEP_EDIT, ID_STEP_UPDOWN, draws_one_line,
-        is_checkbox,
+        ID_LOG_HINT, ID_LOG_LEVEL, ID_RESTORE, ID_SEP_GENERAL, ID_STEP_EDIT, ID_STEP_UPDOWN,
+        draws_one_line, is_checkbox,
     };
     use super::super::measure::GdiMeasure;
     use super::super::window::{language_combo_entries, log_level_combo_entries};
@@ -790,6 +862,57 @@ mod tests {
         assert_eq!(back, 654, "a later plan must not inherit an earlier growth");
     }
 
+    /// Splits a pre-wrapped caption back into the lines it will be drawn as.
+    fn lines_of(text: &str) -> Vec<&str> {
+        text.split("\r\n").collect()
+    }
+
+    #[test]
+    fn a_korean_hint_is_wrapped_at_spaces_only_and_as_full_as_each_line_allows() {
+        let mut m = FakeMeasure::default();
+        let plan = plan_layout(Lang::Korean, 96, "v0.10.0", &mut m);
+        let s = strings(Lang::Korean);
+        for (id, original) in [
+            (ID_HK_HINT, s.hint_intercept),
+            (ID_LOG_HINT, s.hint_logging),
+        ] {
+            let width = plan.get(id).unwrap().w;
+            let wrapped = plan
+                .prewrapped(id)
+                .unwrap_or_else(|| panic!("hint {id} was not pre-wrapped"));
+            let lines = lines_of(wrapped);
+            assert!(lines.len() > 1, "hint {id} fits one line: {wrapped}");
+            // Every break replaced a space: no word was cut.
+            assert_eq!(lines.join(" "), original, "hint {id}");
+            for (i, line) in lines.iter().enumerate() {
+                assert!(
+                    m.text_width(line, false) <= width,
+                    "hint {id} line {i} is wider than {width}: {line}"
+                );
+                // Greedy: the next line's first word would not have fitted.
+                if let Some(next) = lines.get(i + 1) {
+                    let first = next.split(' ').next().unwrap();
+                    let longer = format!("{line} {first}");
+                    assert!(
+                        m.text_width(&longer, false) > width,
+                        "hint {id} line {i} could have taken {first:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hints_outside_korean_keep_their_table_text() {
+        let mut m = FakeMeasure::default();
+        for lang in [Lang::English, Lang::Japanese, Lang::SimplifiedChinese] {
+            let plan = plan_layout(lang, 96, "v0.10.0", &mut m);
+            for id in [ID_HK_HINT, ID_LOG_HINT] {
+                assert_eq!(plan.prewrapped(id), None, "{} hint {id}", lang.tag());
+            }
+        }
+    }
+
     // ─────────────────────────────────────────────────────────────────────
     // Layout gate: the real fonts, every language, four scalings, and both a
     // development and a release version string
@@ -932,6 +1055,44 @@ mod tests {
     }
 
     #[test]
+    fn no_korean_hint_line_ends_inside_a_word_at_any_dpi() {
+        // GDI word-breaks a hint again inside the control, so a pre-wrapped
+        // line only survives if GDI measures it as fitting: then the drawn
+        // height is exactly one line per pre-wrapped line.
+        let mut failures: Vec<String> = Vec::new();
+        for (lang, dpi, version) in gate_cases().filter(|(lang, ..)| *lang == Lang::Korean) {
+            let mut m = gate_measure(dpi, lang);
+            let plan = plan_layout(lang, dpi, version, &mut m);
+            let one_line = m.line_height(false);
+            for spec in CONTROLS.iter().filter(|spec| wraps(spec.id)) {
+                let placed = plan.get(spec.id).expect("planned");
+                let original = caption(spec, lang, version);
+                let Some(wrapped) = plan.prewrapped(spec.id) else {
+                    failures.push(format!(
+                        "| {dpi} | {version} | {} | not pre-wrapped |",
+                        spec.id
+                    ));
+                    continue;
+                };
+                let lines = lines_of(wrapped);
+                if lines.join(" ") != original {
+                    failures.push(format!("| {dpi} | {version} | {} | {wrapped:?} |", spec.id));
+                }
+                let line_total = i32::try_from(lines.len()).unwrap_or(i32::MAX);
+                let drawn = m.wrapped_height(wrapped, false, placed.w);
+                if drawn != line_total * one_line {
+                    failures.push(format!(
+                        "| {dpi} | {version} | {} | {} lines drawn {drawn} px, line {one_line} px |",
+                        spec.id,
+                        lines.len()
+                    ));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
+    #[test]
     fn no_caption_overflows_its_slot_in_any_language_at_any_dpi() {
         let mut failures: Vec<String> = Vec::new();
         for (lang, dpi, version) in gate_cases() {
@@ -948,6 +1109,7 @@ mod tests {
                     // by, so no translation can fail it: what it guards
                     // is a planner change that stops growing hints, not
                     // a hint whose text got longer.
+                    let text = plan.prewrapped(spec.id).map_or(text, str::to_string);
                     let needed = m.wrapped_height(&text, false, placed.w);
                     if needed > placed.h {
                         failures.push(format!(

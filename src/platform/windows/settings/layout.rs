@@ -24,6 +24,7 @@ use crate::error::{BrightnessError, Result};
 
 use super::measure::GdiMeasure;
 use super::plan::{Anchor, Col, Plan, plan_layout};
+use super::window::set_text;
 
 /// The style and extended style the settings window is created with. Named
 /// here because the frame arithmetic (`AdjustWindowRectExForDpi`, in both
@@ -863,9 +864,15 @@ const PLACE_FLAGS: SET_WINDOW_POS_FLAGS =
 /// at (0,0,0,0) — that would be a blank window. The per-control fallback
 /// degrades one control at a time instead, matching how the rest of this
 /// module fails.
+///
+/// A caption the planner broke into lines itself replaces the table's text,
+/// so the control draws the lines the plan measured.
 pub(super) fn apply(hwnd: HWND, plan: &Plan) {
     if !apply_batched(hwnd, plan) {
         apply_individually(hwnd, plan);
+    }
+    for (id, text) in &plan.prewrapped {
+        set_text(hwnd, *id, text);
     }
 }
 
