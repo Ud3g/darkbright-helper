@@ -929,11 +929,27 @@ fn handle_dpichanged(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
 /// one — already sees the new handle, never a stale one. The old handles are
 /// freed last.
 ///
+/// If either font cannot be created the window keeps the pair it has: fonts
+/// of the old size or face still draw, a null handle would not.
+///
 /// Every measurement taken in the old fonts is stale afterwards; the caller
 /// follows up with [`relayout`] and [`configure_combo_height`].
 fn rebuild_fonts(state: &WindowState, dpi: u32, face: &str) {
     let new_regular = build_font(dpi, FW_NORMAL, face);
     let new_bold = build_font(dpi, FW_BOLD, face);
+    if new_regular.is_invalid() || new_bold.is_invalid() {
+        // SAFETY: both handles were created just above and nothing has been
+        // told about them yet; whichever one exists is released once.
+        unsafe {
+            if !new_regular.is_invalid() {
+                let _ = DeleteObject(new_regular.into());
+            }
+            if !new_bold.is_invalid() {
+                let _ = DeleteObject(new_bold.into());
+            }
+        }
+        return;
+    }
     let old_regular = state.font_regular.replace(new_regular);
     let old_bold = state.font_bold.replace(new_bold);
 

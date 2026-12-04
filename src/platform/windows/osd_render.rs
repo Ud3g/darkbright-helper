@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Gdi::{
     OUT_DEFAULT_PRECIS, SRCCOPY, SelectObject, SetBkMode, SetTextAlign, SetTextColor, TA_LEFT,
     TA_RIGHT, TRANSPARENT, TextOutW,
 };
-use windows::core::HSTRING;
+use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::core::i18n::{Lang, strings};
 
@@ -64,11 +64,17 @@ enum FontFace {
 
 /// Creates an OSD font of the given pixel height and face.
 fn create_font(font_size: i32, face: FontFace) -> HFONT {
-    let face_name = HSTRING::from(match face {
-        FontFace::Text => "Segoe UI",
-        FontFace::Emoji => "Segoe UI Emoji",
-        FontFace::Translated(lang) => ui_face(lang),
-    });
+    // Owns the one face name that is not a literal; declared out here so it
+    // outlives the `CreateFontW` call that reads through the pointer.
+    let translated;
+    let face_name = match face {
+        FontFace::Text => w!("Segoe UI"),
+        FontFace::Emoji => w!("Segoe UI Emoji"),
+        FontFace::Translated(lang) => {
+            translated = HSTRING::from(ui_face(lang));
+            PCWSTR(translated.as_ptr())
+        }
+    };
     unsafe {
         CreateFontW(
             font_size,
@@ -84,7 +90,7 @@ fn create_font(font_size: i32, face: FontFace) -> HFONT {
             CLIP_DEFAULT_PRECIS,
             DEFAULT_QUALITY,
             u32::from(DEFAULT_PITCH.0 | FF_DONTCARE.0),
-            &face_name,
+            face_name,
         )
     }
 }

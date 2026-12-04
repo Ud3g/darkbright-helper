@@ -30,12 +30,20 @@ const SEGOE_UI: &str = "Segoe UI";
 ///
 /// Resolved once per language and process. The answer feeds every paint of
 /// the OSD error row, and a missing face should be reported once, not on
-/// each of them.
+/// each of them. An answer GDI could not give is not kept: this call falls
+/// back and the next one asks again.
 #[must_use]
 pub(super) fn ui_face(lang: Lang) -> &'static str {
     static RESOLVED: [OnceLock<&'static str>; Lang::ALL.len()] =
         [const { OnceLock::new() }; Lang::ALL.len()];
-    RESOLVED[lang.index()].get_or_init(|| available_face(preferred_face(lang)))
+    let resolved = &RESOLVED[lang.index()];
+    if let Some(face) = resolved.get() {
+        return face;
+    }
+    match available_face(preferred_face(lang)) {
+        Some(face) => resolved.get_or_init(|| face),
+        None => SEGOE_UI,
+    }
 }
 
 /// The face `lang`'s text is requested in: the font Windows uses for its own
@@ -61,19 +69,26 @@ const fn preferred_face(lang: Lang) -> &'static str {
 }
 
 /// `face` if GDI draws a request for it in that face, [`SEGOE_UI`] if it
-/// substitutes another.
-fn available_face(face: &'static str) -> &'static str {
+/// substitutes another, `None` if GDI could not be asked.
+fn available_face(face: &'static str) -> Option<&'static str> {
     // Nothing stands behind the fallback, so asking about it could only end
     // in the same answer.
-    if face == SEGOE_UI || is_realised(face) {
-        return face;
+    if face == SEGOE_UI {
+        return Some(face);
+    }
+    let Some(realised) = is_realised(face) else {
+        log::warn!(face; "UI font face could not be checked; drawing its language in Segoe UI");
+        return None;
+    };
+    if realised {
+        return Some(face);
     }
     log::warn!(face; "UI font face is not installed; drawing its language in Segoe UI");
-    SEGOE_UI
+    Some(SEGOE_UI)
 }
 
 /// Whether GDI draws a request for `face` in that face rather than in a
-/// substitute.
+/// substitute; `None` if GDI could not be asked.
 ///
 /// Decided from the family names in the realised font's own `name` table,
 /// not from `GetTextFaceW`: that call answers with the font's localised name
@@ -81,16 +96,21 @@ fn available_face(face: &'static str) -> &'static str {
 /// 맑은 고딕 on a Korean system), which a comparison with the requested name
 /// would take for a substitute on exactly the machines the face is meant
 /// for. The table lists every name the family goes by, in every language.
-fn is_realised(face: &str) -> bool {
-    family_names(&realised_name_table(face))
-        .iter()
-        .any(|name| name.eq_ignore_ascii_case(face))
+fn is_realised(face: &str) -> Option<bool> {
+    let table = realised_name_table(face)?;
+    Some(
+        family_names(&table)
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(face)),
+    )
 }
 
 /// The raw OpenType `name` table of the font GDI realises for a request of
-/// `face` at the default size; empty if GDI cannot be asked or the realised
-/// font has no such table (a bitmap font).
-fn realised_name_table(face: &str) -> Vec<u8> {
+/// `face` at the default size. Empty if the realised font has no such table:
+/// a bitmap font, which is what a request without a family hint falls back
+/// to for a face that is not installed. `None` if the device context or the
+/// font could not be created, which says nothing about the face.
+fn realised_name_table(face: &str) -> Option<Vec<u8>> {
     /// `GetFontData` takes a table tag as the four bytes in file order.
     const NAME_TABLE: u32 = u32::from_le_bytes(*b"name");
 
@@ -107,12 +127,12 @@ fn realised_name_table(face: &str) -> Vec<u8> {
     unsafe {
         let dc = CreateCompatibleDC(None);
         if dc.is_invalid() {
-            return Vec::new();
+            return None;
         }
         let font = CreateFontIndirectW(&raw const logfont);
         if font.is_invalid() {
             let _ = DeleteDC(dc);
-            return Vec::new();
+            return None;
         }
         let previous = SelectObject(dc, font.into());
 
@@ -131,7 +151,7 @@ fn realised_name_table(face: &str) -> Vec<u8> {
         SelectObject(dc, previous);
         let _ = DeleteObject(font.into());
         let _ = DeleteDC(dc);
-        table
+        Some(table)
     }
 }
 
@@ -198,14 +218,14 @@ mod tests {
 
     #[test]
     fn a_face_that_is_not_installed_resolves_to_segoe_ui() {
-        assert_eq!(available_face("No Such Face 7f3a91"), "Segoe UI");
+        assert_eq!(available_face("No Such Face 7f3a91"), Some("Segoe UI"));
     }
 
     #[test]
     fn an_installed_face_other_than_segoe_ui_is_kept() {
         // Tahoma ships with every Windows edition, so this fails for a broken
         // check, not for a missing font.
-        assert_eq!(available_face("Tahoma"), "Tahoma");
+        assert_eq!(available_face("Tahoma"), Some("Tahoma"));
     }
 
     /// The layout gates and the OSD width test measure each language in the
@@ -216,7 +236,7 @@ mod tests {
     fn every_shipped_languages_face_is_realised_as_requested_on_this_machine() {
         let missing: Vec<String> = Lang::ALL
             .iter()
-            .filter(|&&lang| !is_realised(preferred_face(lang)))
+            .filter(|&&lang| is_realised(preferred_face(lang)) != Some(true))
             .map(|&lang| format!("{} ({})", preferred_face(lang), lang.tag()))
             .collect();
         assert!(
@@ -228,8 +248,8 @@ mod tests {
 
     #[test]
     fn a_substitute_is_not_taken_for_the_face_that_was_asked_for() {
-        assert!(is_realised("Tahoma"));
-        assert!(!is_realised("No Such Face 7f3a91"));
+        assert_eq!(is_realised("Tahoma"), Some(true));
+        assert_eq!(is_realised("No Such Face 7f3a91"), Some(false));
     }
 
     #[test]
