@@ -1535,9 +1535,12 @@ Three conditions are visible in the tray: the two supervision give-up states
   via `NIM_MODIFY`: while degraded the icon carries an amber corner badge
   (generated at startup by drawing the base icon into a DIB and painting the
   badge — no second icon asset), and the tooltip appends the active warnings
-  (e.g. "darkbright-helper – DDC unavailable"). The `HealthWarnings` snapshot
-  crosses to the tray thread packed into the message's `wparam`, so the cause
-  has to survive that hop — a round-trip test pins the encoding. The badge
+  (e.g. "darkbright-helper – DDC unavailable"). The joining text, `" – "` and
+  `", "` in English, comes from the string table too: Japanese and Chinese do
+  not join clauses with a Latin comma. The
+  `HealthWarnings` snapshot crosses to the tray thread packed into the
+  message's `wparam`, so the cause has to survive that hop — a round-trip test
+  pins the encoding. The badge
   itself is raised only by the two supervision states: it means the app cannot
   do its job, and a missing diagnostic log does not stop a single adjustment,
   so letting it light the badge would weaken the signal for the conditions that

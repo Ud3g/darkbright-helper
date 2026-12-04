@@ -177,7 +177,11 @@ fn compose_tooltip(s: &Strings, warnings: HealthWarnings) -> String {
     if parts.is_empty() {
         TRAY_TOOLTIP.to_string()
     } else {
-        format!("{TRAY_TOOLTIP} – {}", parts.join(", "))
+        format!(
+            "{TRAY_TOOLTIP}{}{}",
+            s.tray_tip_lead,
+            parts.join(s.tray_tip_separator)
+        )
     }
 }
 
@@ -1795,6 +1799,51 @@ mod tests {
         assert_eq!(
             compose_tooltip(&ENGLISH, both),
             "darkbright-helper – DDC unavailable, hotkeys stopped"
+        );
+    }
+
+    #[test]
+    fn a_japanese_or_chinese_tooltip_joins_its_warnings_without_a_latin_comma() {
+        let both = HealthWarnings {
+            ddc: DdcHealth::WorkerDead,
+            hotkeys_lost: true,
+            hotkeys_degraded: false,
+            file_log_failed: false,
+        };
+        for (lang, expected) in [
+            (
+                Lang::Japanese,
+                "darkbright-helper: DDC を使用できません、ホット キーが停止しました",
+            ),
+            (
+                Lang::SimplifiedChinese,
+                "darkbright-helper: DDC 不可用，热键已停止",
+            ),
+            (
+                Lang::TraditionalChinese,
+                "darkbright-helper: 無法使用 DDC，快速鍵已停止",
+            ),
+        ] {
+            assert_eq!(compose_tooltip(strings(lang), both), expected);
+        }
+    }
+
+    #[test]
+    fn tooltip_joins_with_the_tables_own_lead_and_separator() {
+        let table = Strings {
+            tray_tip_lead: ": ",
+            tray_tip_separator: " / ",
+            ..ENGLISH
+        };
+        let three = HealthWarnings {
+            ddc: DdcHealth::WorkerDead,
+            hotkeys_lost: true,
+            hotkeys_degraded: false,
+            file_log_failed: true,
+        };
+        assert_eq!(
+            compose_tooltip(&table, three),
+            "darkbright-helper: DDC unavailable / hotkeys stopped / file logging off"
         );
     }
 

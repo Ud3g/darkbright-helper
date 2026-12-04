@@ -865,8 +865,7 @@ const PLACE_FLAGS: SET_WINDOW_POS_FLAGS =
 /// degrades one control at a time instead, matching how the rest of this
 /// module fails.
 ///
-/// A caption the planner broke into lines itself replaces the table's text,
-/// so the control draws the lines the plan measured.
+/// Also sets the captions the planner pre-wrapped.
 pub(super) fn apply(hwnd: HWND, plan: &Plan) {
     if !apply_batched(hwnd, plan) {
         apply_individually(hwnd, plan);

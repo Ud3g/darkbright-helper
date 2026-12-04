@@ -45,6 +45,8 @@ pub(crate) static KOREAN: Strings = Strings {
     tray_tip_hotkeys_stopped: "바로 가기 키 중지됨",
     tray_tip_hotkey_change_failed: "바로 가기 키 변경 실패",
     tray_tip_file_logging_off: "로그 파일 기록 꺼짐",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC를 사용할 수 없음 — 밝기 바로 가기 키를 눌러 다시 시도하세요",
     tray_warn_monitor_unresponsive: "⚠ 모니터 응답 없음 — 문제가 계속되면 앱을 다시 시작하세요",

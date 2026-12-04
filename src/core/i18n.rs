@@ -346,6 +346,10 @@ pub struct Strings {
     pub tray_tip_hotkey_change_failed: &'static str,
     /// Tooltip fragment: the log file could not be opened.
     pub tray_tip_file_logging_off: &'static str,
+    /// Between the product name and the first fragment (English: ` – `).
+    pub tray_tip_lead: &'static str,
+    /// Between two fragments (English: `, `).
+    pub tray_tip_separator: &'static str,
 
     // --- Tray warning rows ---
     /// Warning row shown when the DDC worker is not running.
@@ -795,6 +799,7 @@ pub(crate) fn every_field(s: &Strings) -> impl IntoIterator<Item = (&'static str
     let Strings {
         osd_ddc_error, tray_tip_ddc_unavailable, tray_tip_monitor_unresponsive,
         tray_tip_hotkeys_stopped, tray_tip_hotkey_change_failed, tray_tip_file_logging_off,
+        tray_tip_lead, tray_tip_separator,
         tray_warn_ddc_unavailable, tray_warn_monitor_unresponsive, tray_warn_hotkeys_stopped,
         tray_warn_hotkey_change_failed, tray_warn_file_logging_failed, tray_usage_heading,
         tray_usage_brighter, tray_usage_dimmer, tray_menu_settings, tray_menu_share_feedback,
@@ -825,6 +830,7 @@ pub(crate) fn every_field(s: &Strings) -> impl IntoIterator<Item = (&'static str
         ("tray_tip_hotkeys_stopped", tray_tip_hotkeys_stopped),
         ("tray_tip_hotkey_change_failed", tray_tip_hotkey_change_failed),
         ("tray_tip_file_logging_off", tray_tip_file_logging_off),
+        ("tray_tip_lead", tray_tip_lead), ("tray_tip_separator", tray_tip_separator),
         ("tray_warn_ddc_unavailable", tray_warn_ddc_unavailable),
         ("tray_warn_monitor_unresponsive", tray_warn_monitor_unresponsive),
         ("tray_warn_hotkeys_stopped", tray_warn_hotkeys_stopped),

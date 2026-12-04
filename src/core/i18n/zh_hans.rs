@@ -27,7 +27,8 @@
 //! Typography: the guide's software set: full-width ，。、；, half-width : ? ( ) - and U+2026;
 //! a space after : and ? when text follows; a half-width space between Chinese and Latin
 //! letters, digits or placeholders, none between ( ) and Chinese. The em dash, which the
-//! guide discourages, is kept only in the tray warnings' "state — action" shape.
+//! guide discourages, is kept only in the tray warnings' "state — action" shape. Tooltip
+//! warnings are whole clauses, so they are joined with ， rather than 、.
 
 use super::Strings;
 
@@ -40,6 +41,8 @@ pub(crate) static SIMPLIFIED_CHINESE: Strings = Strings {
     tray_tip_hotkeys_stopped: "热键已停止",
     tray_tip_hotkey_change_failed: "热键更改失败",
     tray_tip_file_logging_off: "无法写入日志文件",
+    tray_tip_lead: ": ",
+    tray_tip_separator: "，",
 
     tray_warn_ddc_unavailable: "⚠ DDC 不可用 — 请按亮度热键重试",
     tray_warn_monitor_unresponsive: "⚠ 显示器未响应 — 如果问题仍然存在，请重启应用",

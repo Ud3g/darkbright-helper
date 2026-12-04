@@ -40,6 +40,8 @@ pub(crate) static PORTUGUESE: Strings = Strings {
     tray_tip_hotkeys_stopped: "teclas de atalho inativas",
     tray_tip_hotkey_change_failed: "falha ao alterar tecla de atalho",
     tray_tip_file_logging_off: "sem arquivo de log",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC não disponível — pressione uma tecla de atalho de brilho para tentar novamente",
     tray_warn_monitor_unresponsive: "⚠ O monitor não responde — reinicie o aplicativo se o problema persistir",

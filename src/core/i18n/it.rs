@@ -40,6 +40,8 @@ pub(crate) static ITALIAN: Strings = Strings {
     tray_tip_hotkeys_stopped: "scelte rapide arrestate",
     tray_tip_hotkey_change_failed: "scelta rapida non applicata",
     tray_tip_file_logging_off: "nessun file di registro",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC non disponibile — premi una scelta rapida di luminosità per riprovare",
     tray_warn_monitor_unresponsive: "⚠ Il monitor non risponde — riavvia l’app se il problema persiste",

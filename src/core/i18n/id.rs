@@ -35,6 +35,8 @@ pub(crate) static INDONESIAN: Strings = Strings {
     tray_tip_hotkeys_stopped: "tombol pintas tidak berfungsi",
     tray_tip_hotkey_change_failed: "perubahan tombol pintas gagal",
     tray_tip_file_logging_off: "file log nonaktif",
+    tray_tip_lead: " – ",
+    tray_tip_separator: ", ",
 
     tray_warn_ddc_unavailable: "⚠ DDC tidak tersedia — tekan tombol pintas kecerahan untuk mencoba lagi",
     tray_warn_monitor_unresponsive: "⚠ Monitor tidak merespons — mulai ulang aplikasi jika masalah berlanjut",

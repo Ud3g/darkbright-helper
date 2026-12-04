@@ -29,6 +29,7 @@
 //! spaced English terms (ログ ファイル); long vowel for -er/-or/-ar and for words under four
 //! characters (モニター, フォルダー, キー, but エントリ); U+2026 ellipsis kept from the source.
 //! Polite です/ます in messages and hints; dictionary or noun forms in labels and commands.
+//! The tooltip puts a colon, not a dash, after the product name: the guide avoids the dash.
 
 use super::Strings;
 
@@ -41,6 +42,8 @@ pub(crate) static JAPANESE: Strings = Strings {
     tray_tip_hotkeys_stopped: "ホット キーが停止しました",
     tray_tip_hotkey_change_failed: "ホット キーを変更できませんでした",
     tray_tip_file_logging_off: "ログ ファイルに記録できません",
+    tray_tip_lead: ": ",
+    tray_tip_separator: "、",
 
     tray_warn_ddc_unavailable: "⚠ DDC を使用できません — 明るさのホット キーを押して再試行してください",
     tray_warn_monitor_unresponsive: "⚠ モニターが応答しません — この状態が続く場合はアプリを再起動してください",
