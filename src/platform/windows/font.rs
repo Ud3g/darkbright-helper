@@ -31,6 +31,9 @@ const YU_GOTHIC_UI: &str = "Yu Gothic UI";
 /// The face Korean Windows draws its own interface in.
 const MALGUN_GOTHIC: &str = "Malgun Gothic";
 
+/// The face Simplified Chinese Windows draws its own interface in.
+const MICROSOFT_YAHEI_UI: &str = "Microsoft YaHei UI";
+
 /// The face `lang`'s text is drawn in: its own if this machine draws a
 /// request for it in that face, [`SEGOE_UI`] otherwise.
 ///
@@ -73,6 +76,7 @@ const fn preferred_face(lang: Lang) -> &'static str {
         | Lang::Ukrainian => SEGOE_UI,
         Lang::Japanese => YU_GOTHIC_UI,
         Lang::Korean => MALGUN_GOTHIC,
+        Lang::SimplifiedChinese => MICROSOFT_YAHEI_UI,
     }
 }
 
@@ -241,6 +245,7 @@ mod tests {
             let expected = match lang {
                 Lang::Japanese => "Yu Gothic UI",
                 Lang::Korean => "Malgun Gothic",
+                Lang::SimplifiedChinese => "Microsoft YaHei UI",
                 _ => "Segoe UI",
             };
             assert_eq!(ui_face(lang), expected, "{}", lang.tag());
@@ -434,6 +439,10 @@ mod tests {
                 id: 949,
                 name: "UHC",
             }),
+            Lang::SimplifiedChinese => Some(CodePage {
+                id: 20936,
+                name: "GB2312",
+            }),
             Lang::English
             | Lang::German
             | Lang::French
@@ -479,6 +488,12 @@ mod tests {
         // Simplified 设 is not.
         assert_eq!(characters_outside_code_page(949, "밝기 설정, 키."), []);
         assert_eq!(characters_outside_code_page(949, "设定"), ['设']);
+        // Simplified characters and full-width punctuation are GB2312; the
+        // Traditional 設 and the Japanese form 駅 (Chinese 驿) are not.
+        // GB2312 does hold kana, so kana in Chinese text is not caught here.
+        assert_eq!(characters_outside_code_page(20936, "亮度设置，键。"), []);
+        assert_eq!(characters_outside_code_page(20936, "設定"), ['設']);
+        assert_eq!(characters_outside_code_page(20936, "车站駅"), ['駅']);
     }
 
     /// Every character a table adds to the English one belongs to its own

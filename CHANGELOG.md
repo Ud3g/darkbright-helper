@@ -20,6 +20,16 @@ history lives in the git log.
   Malgun Gothic, the font Windows uses for its own Korean interface. Like
   Japanese, the translation was produced with LLMs and has not been read by a
   native speaker; corrections are welcome.
+- The interface is available in Simplified Chinese. On a Windows whose display
+  language is Chinese as written in mainland China or Singapore the app starts
+  in it; anyone else can pick 简体中文 under Language in the settings. The
+  settings window and the OSD error message are drawn in Microsoft YaHei UI.
+  Chinese is told apart by script: a Windows set to Chinese for Taiwan, Hong
+  Kong or Macao is not shown Simplified characters and keeps the next language
+  in its list. In `config.json` the language is written `zh-Hans`; `zh-CN` is
+  accepted too. Like the other languages apart from English and German, the
+  translation was produced with LLMs and has not been read by a native
+  speaker; corrections are welcome.
 
 ### Changed
 

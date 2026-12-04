@@ -27,6 +27,7 @@ fn every_language_variant_appears_in_all() {
         Lang::Ukrainian,
         Lang::Japanese,
         Lang::Korean,
+        Lang::SimplifiedChinese,
     ] {
         let listed = match lang {
             Lang::English => Lang::ALL.contains(&Lang::English),
@@ -46,18 +47,45 @@ fn every_language_variant_appears_in_all() {
             Lang::Ukrainian => Lang::ALL.contains(&Lang::Ukrainian),
             Lang::Japanese => Lang::ALL.contains(&Lang::Japanese),
             Lang::Korean => Lang::ALL.contains(&Lang::Korean),
+            Lang::SimplifiedChinese => Lang::ALL.contains(&Lang::SimplifiedChinese),
         };
         assert!(listed, "{lang:?} is missing from Lang::ALL");
     }
 }
 
+/// `tag` in BCP-47's canonical casing (RFC 5646 §2.1.1): the language
+/// subtag lowercase, a four-letter script subtag in title case, a two-letter
+/// region subtag uppercase.
+fn canonically_cased(tag: &str) -> String {
+    tag.split('-')
+        .enumerate()
+        .map(|(i, subtag)| match subtag.len() {
+            4 if i > 0 => subtag[..1].to_ascii_uppercase() + &subtag[1..].to_ascii_lowercase(),
+            2 if i > 0 => subtag.to_ascii_uppercase(),
+            _ => subtag.to_ascii_lowercase(),
+        })
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
 #[test]
-fn every_language_tag_is_unique_and_lowercase() {
+fn the_casing_rule_follows_bcp_47() {
+    assert_eq!(canonically_cased("ZH-hans"), "zh-Hans");
+    assert_eq!(canonically_cased("de-at"), "de-AT");
+    assert_eq!(canonically_cased("DE"), "de");
+}
+
+#[test]
+fn every_language_tag_is_unique_and_canonically_cased() {
     let mut seen = Vec::new();
     for lang in Lang::ALL {
         let tag = lang.tag();
         assert!(!tag.is_empty(), "{lang:?} has an empty tag");
-        assert_eq!(tag, tag.to_lowercase(), "{lang:?} tag is not lowercase");
+        assert_eq!(
+            tag,
+            canonically_cased(tag),
+            "{lang:?} tag is not canonically cased"
+        );
         assert!(!seen.contains(&tag), "duplicate tag {tag}");
         seen.push(tag);
     }
@@ -215,6 +243,7 @@ fn each_language_has_its_tag_and_native_name() {
         (Lang::Ukrainian, "uk", "Українська"),
         (Lang::Japanese, "ja", "日本語"),
         (Lang::Korean, "ko", "한국어"),
+        (Lang::SimplifiedChinese, "zh-Hans", "简体中文"),
     ] {
         assert_eq!(lang.tag(), tag);
         assert_eq!(lang.native_name(), name);
@@ -528,6 +557,26 @@ const KOREAN_SAME_AS_ENGLISH: &[&str] = &[
     "unit_percent_opacity",
 ];
 
+// Simplified Chinese keeps the English key names its Microsoft style guide gives
+// in shortcuts. The arrows and Space are written in Chinese, and Page Up /
+// Page Down with a space, so they are not listed.
+const SIMPLIFIED_CHINESE_SAME_AS_ENGLISH: &[&str] = &[
+    "key_mod_ctrl",
+    "key_mod_alt",
+    "key_mod_shift",
+    "key_mod_win",
+    "key_separator",
+    "key_home",
+    "key_end",
+    "key_insert",
+    "key_delete",
+    "key_tab",
+    "key_enter",
+    "key_backspace",
+    "unit_percent_step",
+    "unit_percent_opacity",
+];
+
 /// Fields a language deliberately leaves identical to English. A field that
 /// matches English without being listed here is most likely one nobody
 /// translated. The `match` has no wildcard arm, so a new language fails to
@@ -551,6 +600,7 @@ fn same_as_english(lang: Lang) -> &'static [&'static str] {
         Lang::Ukrainian => UKRAINIAN_SAME_AS_ENGLISH,
         Lang::Japanese => JAPANESE_SAME_AS_ENGLISH,
         Lang::Korean => KOREAN_SAME_AS_ENGLISH,
+        Lang::SimplifiedChinese => SIMPLIFIED_CHINESE_SAME_AS_ENGLISH,
     }
 }
 
@@ -673,6 +723,27 @@ fn lookup_truncates_subtags_from_the_right() {
 }
 
 #[test]
+fn lookup_resolves_chinese_by_script() {
+    for tag in [
+        "zh",
+        "zh-CN",
+        "zh-SG",
+        "zh-Hans",
+        "zh-Hans-CN",
+        "ZH-HANS",
+        "zh-cn",
+        "zh-Hans-HK",
+    ] {
+        assert_eq!(Lang::lookup(tag), Some(Lang::SimplifiedChinese), "{tag}");
+    }
+    // Traditional Chinese is not shipped: its tags select no language rather
+    // than Simplified characters.
+    for tag in ["zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-HK", "zh-hk"] {
+        assert_eq!(Lang::lookup(tag), None, "{tag}");
+    }
+}
+
+#[test]
 fn lookup_drops_a_singleton_left_trailing_by_truncation() {
     // RFC 4647 §3.4: after removing the last subtag, a now-trailing
     // single-character subtag (an extension or private-use singleton)
@@ -693,6 +764,13 @@ fn from_preferences_takes_the_first_shipped_language() {
         Lang::from_preferences(&prefs(&["ko-KR", "en-US"])),
         Lang::Korean
     );
+    for traditional in ["zh-TW", "zh-HK", "zh-MO"] {
+        assert_eq!(
+            Lang::from_preferences(&prefs(&[traditional, "ja-JP"])),
+            Lang::Japanese,
+            "{traditional}"
+        );
+    }
     assert_eq!(
         Lang::from_preferences(&prefs(&["de-CH", "en"])),
         Lang::German
@@ -737,6 +815,13 @@ fn language_setting_parses_system_and_shipped_tags_only() {
 fn language_setting_wire_round_trips() {
     assert_eq!(LanguageSetting::System.wire(), SYSTEM_LANGUAGE);
     assert_eq!(LanguageSetting::Fixed(Lang::German).wire(), "de");
+    for written in ["zh-CN", "ZH-HANS", "zh-hans"] {
+        assert_eq!(
+            LanguageSetting::parse(written).map(LanguageSetting::wire),
+            Some("zh-Hans"),
+            "{written}"
+        );
+    }
     for &lang in Lang::ALL {
         let setting = LanguageSetting::Fixed(lang);
         assert_eq!(LanguageSetting::parse(setting.wire()), Some(setting));
