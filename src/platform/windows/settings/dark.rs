@@ -62,6 +62,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use super::super::theme;
+use super::guard;
 use super::layout::{
     CONTROLS, ID_AUTOSTART, ID_HK_ERROR, ID_HK_HINT, ID_INACT_CHECK, ID_INACT_EDIT, ID_INTERCEPT,
     ID_LOG_CHECK, ID_LOG_HINT, ID_OSD_OPACITY_EDIT, ID_OSD_TIMEOUT_EDIT, ID_RESYNC_CHECK,
@@ -146,15 +147,15 @@ impl Palette {
         }
     }
 
-    /// Frees all four objects. Must be called exactly once, from
-    /// `handle_destroy` — the same single-owner convention as the window's
+    /// Frees all four objects. Called at most once, and only from
+    /// `release_window_state` — the same single-owner convention as the window's
     /// two fonts.
     pub(super) fn destroy(&self) {
         // SAFETY: the palette owns the objects it created in `new` and this
         // is the only place they are deleted, so each is freed exactly once.
         // The caller owes an ordering guarantee the doc comment above does not
         // state: nothing may still reference any of them, in particular the
-        // class background slot — which is why `handle_destroy` re-points it
+        // class background slot — which is why `release_window_state` re-points it
         // via [`set_class_background`] before calling this. The border brush
         // and pen are only used within a single paint call (the pen is
         // deselected before that call returns), so no DC holds them here.
@@ -303,7 +304,7 @@ fn apply_combo_theme(hwnd: HWND, dark: bool) {
 /// `WM_ERASEBKGND` paints before any child control does, and the only
 /// source of colour for the small margins between controls.
 ///
-/// Also called directly from `handle_destroy`, with `dark: false`, to put
+/// Also called directly from `release_window_state`, with `dark: false`, to put
 /// the class back on `GetSysColorBrush(COLOR_BTNFACE)` before the palette's
 /// brushes are freed — `GCLP_HBRBACKGROUND` is process-global class state
 /// that outlives this one window, so leaving it pointed at a brush this
@@ -763,25 +764,31 @@ unsafe extern "system" fn edit_border_subclass_proc(
     _id: usize,
     _refdata: usize,
 ) -> LRESULT {
-    unsafe {
-        match msg {
-            WM_NCPAINT => {
-                let mut dark = false;
-                with_window_state(|state| dark = state.dark.get());
-                if dark {
-                    paint_edit_border(hwnd);
-                    return LRESULT(0);
+    guard::contain(
+        || unsafe {
+            match msg {
+                WM_NCPAINT => {
+                    let mut dark = false;
+                    with_window_state(|state| dark = state.dark.get());
+                    if dark {
+                        paint_edit_border(hwnd);
+                        return LRESULT(0);
+                    }
+                    DefSubclassProc(hwnd, msg, wparam, lparam)
                 }
-                DefSubclassProc(hwnd, msg, wparam, lparam)
+                WM_NCDESTROY => {
+                    let _ = RemoveWindowSubclass(
+                        hwnd,
+                        Some(edit_border_subclass_proc),
+                        EDIT_SUBCLASS_ID,
+                    );
+                    DefSubclassProc(hwnd, msg, wparam, lparam)
+                }
+                _ => DefSubclassProc(hwnd, msg, wparam, lparam),
             }
-            WM_NCDESTROY => {
-                let _ =
-                    RemoveWindowSubclass(hwnd, Some(edit_border_subclass_proc), EDIT_SUBCLASS_ID);
-                DefSubclassProc(hwnd, msg, wparam, lparam)
-            }
-            _ => DefSubclassProc(hwnd, msg, wparam, lparam),
-        }
-    }
+        },
+        || unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },
+    )
 }
 
 /// Hand-paints a 1px frame around `hwnd`'s whole window rect (client +
@@ -853,38 +860,42 @@ unsafe extern "system" fn combo_subclass_proc(
     _id: usize,
     _refdata: usize,
 ) -> LRESULT {
-    // SAFETY: called by the common-controls subclass dispatcher, which upholds
-    // a window procedure's contract: `hwnd` is the live combo this subclass is
-    // installed on, and `wparam`/`lparam` mean what `msg` documents.
-    unsafe {
-        match msg {
-            WM_ERASEBKGND => {
-                let mut dark = false;
-                with_window_state(|state| dark = state.dark.get());
-                if dark {
-                    // `paint_combo` fills the whole client area on every
-                    // WM_PAINT, so erasing here would only flash; just claim
-                    // it handled — the same pattern as the updown below.
-                    return LRESULT(1);
+    guard::contain(
+        // SAFETY: called by the common-controls subclass dispatcher, which upholds
+        // a window procedure's contract: `hwnd` is the live combo this subclass is
+        // installed on, and `wparam`/`lparam` mean what `msg` documents.
+        || unsafe {
+            match msg {
+                WM_ERASEBKGND => {
+                    let mut dark = false;
+                    with_window_state(|state| dark = state.dark.get());
+                    if dark {
+                        // `paint_combo` fills the whole client area on every
+                        // WM_PAINT, so erasing here would only flash; just claim
+                        // it handled — the same pattern as the updown below.
+                        return LRESULT(1);
+                    }
+                    DefSubclassProc(hwnd, msg, wparam, lparam)
                 }
-                DefSubclassProc(hwnd, msg, wparam, lparam)
-            }
-            WM_PAINT => {
-                let mut dark = false;
-                with_window_state(|state| dark = state.dark.get());
-                if dark {
-                    paint_combo(hwnd);
-                    return LRESULT(0);
+                WM_PAINT => {
+                    let mut dark = false;
+                    with_window_state(|state| dark = state.dark.get());
+                    if dark {
+                        paint_combo(hwnd);
+                        return LRESULT(0);
+                    }
+                    DefSubclassProc(hwnd, msg, wparam, lparam)
                 }
-                DefSubclassProc(hwnd, msg, wparam, lparam)
+                WM_NCDESTROY => {
+                    let _ =
+                        RemoveWindowSubclass(hwnd, Some(combo_subclass_proc), COMBO_SUBCLASS_ID);
+                    DefSubclassProc(hwnd, msg, wparam, lparam)
+                }
+                _ => DefSubclassProc(hwnd, msg, wparam, lparam),
             }
-            WM_NCDESTROY => {
-                let _ = RemoveWindowSubclass(hwnd, Some(combo_subclass_proc), COMBO_SUBCLASS_ID);
-                DefSubclassProc(hwnd, msg, wparam, lparam)
-            }
-            _ => DefSubclassProc(hwnd, msg, wparam, lparam),
-        }
-    }
+        },
+        || unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },
+    )
 }
 
 /// The palette's control-background brush, or an invalid handle when the
@@ -1205,34 +1216,38 @@ unsafe extern "system" fn updown_subclass_proc(
     _id: usize,
     _refdata: usize,
 ) -> LRESULT {
-    unsafe {
-        match msg {
-            WM_ERASEBKGND => {
-                let mut dark = false;
-                with_window_state(|state| dark = state.dark.get());
-                if dark {
-                    // WM_PAINT repaints the whole client area every time, so
-                    // erasing here would only flash; just claim it handled.
-                    return LRESULT(1);
+    guard::contain(
+        || unsafe {
+            match msg {
+                WM_ERASEBKGND => {
+                    let mut dark = false;
+                    with_window_state(|state| dark = state.dark.get());
+                    if dark {
+                        // WM_PAINT repaints the whole client area every time, so
+                        // erasing here would only flash; just claim it handled.
+                        return LRESULT(1);
+                    }
+                    DefSubclassProc(hwnd, msg, wparam, lparam)
                 }
-                DefSubclassProc(hwnd, msg, wparam, lparam)
-            }
-            WM_PAINT => {
-                let mut dark = false;
-                with_window_state(|state| dark = state.dark.get());
-                if dark {
-                    paint_updown(hwnd);
-                    return LRESULT(0);
+                WM_PAINT => {
+                    let mut dark = false;
+                    with_window_state(|state| dark = state.dark.get());
+                    if dark {
+                        paint_updown(hwnd);
+                        return LRESULT(0);
+                    }
+                    DefSubclassProc(hwnd, msg, wparam, lparam)
                 }
-                DefSubclassProc(hwnd, msg, wparam, lparam)
+                WM_NCDESTROY => {
+                    let _ =
+                        RemoveWindowSubclass(hwnd, Some(updown_subclass_proc), UPDOWN_SUBCLASS_ID);
+                    DefSubclassProc(hwnd, msg, wparam, lparam)
+                }
+                _ => DefSubclassProc(hwnd, msg, wparam, lparam),
             }
-            WM_NCDESTROY => {
-                let _ = RemoveWindowSubclass(hwnd, Some(updown_subclass_proc), UPDOWN_SUBCLASS_ID);
-                DefSubclassProc(hwnd, msg, wparam, lparam)
-            }
-            _ => DefSubclassProc(hwnd, msg, wparam, lparam),
-        }
-    }
+        },
+        || unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },
+    )
 }
 
 /// Hand-paints a spinner in the dark palette: control background, then an

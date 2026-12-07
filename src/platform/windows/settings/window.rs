@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CB_SETCURSEL, CBN_SELCHANGE, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DC_HASDEFID, DM_GETDEFID,
     DefWindowProcW, DestroyWindow, DispatchMessageW, EN_KILLFOCUS, GetDlgItem, GetMessageW,
     GetNextDlgTabItem, GetWindowTextLengthW, GetWindowTextW, HICON, HMENU, HWND_TOPMOST, ICON_BIG,
-    ICON_SMALL, IDC_ARROW, IDOK, IsChild, IsDialogMessageW, LoadCursorW, MB_ICONERROR,
+    ICON_SMALL, IDC_ARROW, IDOK, IsChild, IsDialogMessageW, IsWindow, LoadCursorW, MB_ICONERROR,
     MB_ICONWARNING, MB_OK, MB_OKCANCEL, MSG, MessageBoxW, PM_REMOVE, PeekMessageW, PostMessageW,
     PostQuitMessage, RegisterClassExW, SM_CXICON, SM_CXSMICON, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPos, SetWindowTextW,
@@ -54,6 +54,7 @@ use super::super::{
 };
 use super::capture::capture_wnd_proc;
 use super::dark;
+use super::guard;
 use super::layout::{
     CONTROLS, ID_AUTOSTART, ID_CLOSE, ID_HK_DOWN, ID_HK_ERROR, ID_HK_UP, ID_INACT_CHECK,
     ID_INACT_EDIT, ID_INACT_UPDOWN, ID_INTERCEPT, ID_LANGUAGE, ID_LINK_CONFIG, ID_LOG_CHECK,
@@ -649,12 +650,6 @@ pub(super) struct WindowState {
     /// creation from the snapshot and by the language message; nothing else.
     pub(super) lang: Cell<Lang>,
     sender: Sender<BrightnessMessage>,
-    /// The slot [`SettingsSinkImpl`] posts through, shared with the
-    /// controller's thread. Held here so `WM_DESTROY` can clear it back to
-    /// `0` and let Settings be reopened — and clear it only if it still
-    /// holds *this* window, which is why the window needs the slot rather
-    /// than just its own handle.
-    hwnd_slot: Arc<AtomicIsize>,
     /// The current-DPI regular-weight font, read live by every paint path
     /// that draws text with it (the hotkey capture fields, the combo's
     /// custom paint, `dark.rs`'s checkbox custom-draw) — a `Cell` so
@@ -677,8 +672,8 @@ pub(super) struct WindowState {
     /// freed on `WM_DESTROY` — see [`dark::Palette`].
     pub(super) palette: dark::Palette,
     /// The child control that held keyboard focus the last time this window
-    /// was deactivated, as an `isize` handle (same crossing-the-callback
-    /// convention as `hwnd_slot`) — `0` for "none recorded yet". This window
+    /// was deactivated, as an `isize` handle (same convention as the sink's
+    /// handle slot) — `0` for "none recorded yet". This window
     /// is a plain top-level, not a real dialog, so nothing else remembers
     /// which control the keyboard was in once activation moves away and
     /// back; see `restore_focus` for how it is used and
@@ -765,12 +760,15 @@ thread_local! {
 /// (`EN_CHANGE` is unwired, so the reentrant `WM_COMMAND` does nothing
 /// further). What is *not* safe is a `borrow_mut()` taken while any borrow
 /// — including one further up the very call stack a re-entrant path is
-/// on — is still live: that panics immediately. [`handle_destroy`] and
+/// on — is still live: that panics immediately. [`release_window_state`] and
 /// [`create_settings_window`]'s initial population are the only two places
 /// in this module that take one, and each is safe for its own reason (see
 /// their doc comments) — a third `borrow_mut` anywhere in this module's
 /// call graph would need the same scrutiny, or today's harmless nesting
-/// turns into a live panic the moment it executes.
+/// turns into a live panic the moment it executes. The panic would be
+/// contained (see [`guard`](super::guard)) and cost the window rather than
+/// the app, which is no reason to add one lightly: a test pins the count at
+/// two.
 ///
 /// `MessageBoxW`/`DestroyWindow` are still always called with no borrow
 /// held (see `confirm_restore_defaults`, `show_owned_error_message_box`) —
@@ -1773,42 +1771,26 @@ fn ctlcolor_reply(
     result.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) })
 }
 
-/// Clears this window's own slot value (never a value a newer window may
-/// have written there since), notifies the controller, and frees the fonts
-/// this window owns. Runs on `WM_DESTROY`, so every exit path (Esc,
-/// Enter-to-Close, the Close button, Alt+F4, the system-menu Close item)
-/// converges on it via `WM_CLOSE` -> `DestroyWindow` -> `WM_DESTROY`.
+/// Empties [`WINDOW_STATE`] and frees the fonts and brushes the window owns.
+/// The window must be on its way out: nothing may paint with these handles
+/// afterwards.
 ///
 /// This and [`create_settings_window`]'s initial population are the only
 /// two `WINDOW_STATE.borrow_mut()` call sites in this module — see
 /// [`with_window_state`]'s doc comment for why every other reader gets away
-/// with a plain `borrow()`, nested or not. `WM_DESTROY` only ever arrives
-/// via the top-level `GetMessageW`/`DispatchMessageW` loop, never
-/// synchronously nested under a Win32 call this module makes while a
-/// `borrow()` from further up the stack is still live, so this `borrow_mut`
-/// never actually contends with one (`create_settings_window`'s is safe for
-/// a different reason — see that function's doc comment). If a third
-/// `borrow_mut` were ever added elsewhere in this module, that safety would
-/// need re-checking, and the first reentrant call to reach it would panic.
-fn handle_destroy() {
+/// with a plain `borrow()`, nested or not. Both callers run with no borrow
+/// live: `WM_DESTROY` only ever arrives via the top-level
+/// `GetMessageW`/`DispatchMessageW` loop, never synchronously nested under a
+/// Win32 call this module makes while a `borrow()` from further up the stack
+/// is still live, and [`abandon_window`] runs after that loop has ended
+/// (`create_settings_window`'s is safe for a different reason — see that
+/// function's doc comment).
+fn release_window_state() {
     WINDOW_STATE.with(|s| {
         if let Some(state) = s.borrow_mut().take() {
-            let my_value = hwnd_to_isize(state.hwnd);
-            // compare_exchange, not store(0): if a second window has
-            // already claimed and overwritten the slot (this window closing
-            // late, after a newer one opened), clearing unconditionally
-            // would strand that newer window unreachable by focus/refresh.
-            let _ =
-                state
-                    .hwnd_slot
-                    .compare_exchange(my_value, 0, Ordering::SeqCst, Ordering::SeqCst);
-            if let Err(e) = state.sender.send(BrightnessMessage::SettingsClosed) {
-                log::warn!(error:% = e; "Failed to send SettingsClosed (controller channel closed?)");
-            }
             // SAFETY: the window owns both fonts and frees each exactly once.
-            // Reaching this only on `WM_DESTROY` is what makes it sound: no
-            // control can still have one selected, since they are gone with
-            // the window.
+            // The controls that have them selected are being destroyed with
+            // the window and do not paint again.
             unsafe {
                 let _ = DeleteObject(state.font_regular.get().into());
                 let _ = DeleteObject(state.font_bold.get().into());
@@ -1818,10 +1800,23 @@ fn handle_destroy() {
             // at — GCLP_HBRBACKGROUND is class-wide state that survives
             // this window, so a later window of the same class must never
             // find it pointed at a handle this call is about to delete.
-            dark::set_class_background(state.hwnd, false, &state.palette);
-            state.palette.destroy();
+            // That takes a live window. Without one — a panic struck while
+            // the window was already being destroyed — the brushes are left
+            // allocated rather than freed under the class.
+            if unsafe { IsWindow(Some(state.hwnd)) }.as_bool() {
+                dark::set_class_background(state.hwnd, false, &state.palette);
+                state.palette.destroy();
+            }
         }
     });
+}
+
+/// `WM_DESTROY`, where every exit path (Esc, Enter-to-Close, the Close
+/// button, Alt+F4, the system-menu Close item) converges via `WM_CLOSE` ->
+/// `DestroyWindow`. Ending the message loop is what reports the window
+/// closed: the thread's [`SlotClaim`] is dropped right after it.
+fn handle_destroy() {
+    release_window_state();
     unsafe {
         PostQuitMessage(0);
     }
@@ -1847,91 +1842,94 @@ unsafe extern "system" fn settings_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    // SAFETY: Windows is the caller, so `hwnd` is a live window of this
-    // class and `wparam`/`lparam` carry whatever `msg` documents them to.
-    // Matching on `msg` first is what makes that reading correct, and it is
-    // the guarantee the per-message handlers below are written against —
-    // they take a bare `LPARAM` and cannot re-establish it themselves.
-    unsafe {
-        match msg {
-            DM_GETDEFID => default_button_reply(),
-            WM_COMMAND => {
-                handle_command(hwnd, wparam);
-                LRESULT(0)
-            }
-            WM_ACTIVATE => {
-                with_window_state(|state| handle_activate(state, wparam));
-                LRESULT(0)
-            }
-            WM_SETFOCUS => {
-                with_window_state(restore_focus);
-                LRESULT(0)
-            }
-            WM_NOTIFY => LRESULT(isize::try_from(handle_notify(hwnd, lparam)).unwrap_or(0)),
-            WM_CTLCOLORSTATIC => ctlcolor_reply(hwnd, msg, wparam, lparam, |s| {
-                dark::ctlcolor_static(s, wparam, lparam)
-            }),
-            WM_CTLCOLOREDIT => ctlcolor_reply(hwnd, msg, wparam, lparam, |s| {
-                dark::ctlcolor_edit(s, wparam)
-            }),
-            WM_CTLCOLORBTN => {
-                ctlcolor_reply(hwnd, msg, wparam, lparam, |s| dark::ctlcolor_btn(s, wparam))
-            }
-            WM_CTLCOLORLISTBOX => ctlcolor_reply(hwnd, msg, wparam, lparam, |s| {
-                dark::ctlcolor_listbox(s, wparam)
-            }),
-            WM_DPICHANGED => {
-                handle_dpichanged(hwnd, wparam, lparam);
-                LRESULT(0)
-            }
-            WM_SETTINGCHANGE => {
-                if dark::is_immersive_color_set_change(lparam) {
-                    with_window_state(|state| {
-                        state.dark.set(dark::initial_dark_flag());
-                        dark::apply_theme(state);
-                    });
+    guard::contain(
+        // SAFETY: Windows is the caller, so `hwnd` is a live window of this
+        // class and `wparam`/`lparam` carry whatever `msg` documents them to.
+        // Matching on `msg` first is what makes that reading correct, and it is
+        // the guarantee the per-message handlers below are written against —
+        // they take a bare `LPARAM` and cannot re-establish it themselves.
+        || unsafe {
+            match msg {
+                DM_GETDEFID => default_button_reply(),
+                WM_COMMAND => {
+                    handle_command(hwnd, wparam);
+                    LRESULT(0)
                 }
-                LRESULT(0)
+                WM_ACTIVATE => {
+                    with_window_state(|state| handle_activate(state, wparam));
+                    LRESULT(0)
+                }
+                WM_SETFOCUS => {
+                    with_window_state(restore_focus);
+                    LRESULT(0)
+                }
+                WM_NOTIFY => LRESULT(isize::try_from(handle_notify(hwnd, lparam)).unwrap_or(0)),
+                WM_CTLCOLORSTATIC => ctlcolor_reply(hwnd, msg, wparam, lparam, |s| {
+                    dark::ctlcolor_static(s, wparam, lparam)
+                }),
+                WM_CTLCOLOREDIT => ctlcolor_reply(hwnd, msg, wparam, lparam, |s| {
+                    dark::ctlcolor_edit(s, wparam)
+                }),
+                WM_CTLCOLORBTN => {
+                    ctlcolor_reply(hwnd, msg, wparam, lparam, |s| dark::ctlcolor_btn(s, wparam))
+                }
+                WM_CTLCOLORLISTBOX => ctlcolor_reply(hwnd, msg, wparam, lparam, |s| {
+                    dark::ctlcolor_listbox(s, wparam)
+                }),
+                WM_DPICHANGED => {
+                    handle_dpichanged(hwnd, wparam, lparam);
+                    LRESULT(0)
+                }
+                WM_SETTINGCHANGE => {
+                    if dark::is_immersive_color_set_change(lparam) {
+                        with_window_state(|state| {
+                            state.dark.set(dark::initial_dark_flag());
+                            dark::apply_theme(state);
+                        });
+                    }
+                    LRESULT(0)
+                }
+                WM_APP_SETTINGS_REFRESH => {
+                    handle_refresh_message(lparam);
+                    LRESULT(0)
+                }
+                WM_APP_SETTINGS_FOCUS => {
+                    let _ = SetForegroundWindow(hwnd);
+                    LRESULT(0)
+                }
+                WM_APP_SETTINGS_HK_ERROR | WM_APP_SETTINGS_HK_NOTICE => {
+                    handle_hotkey_message_text(lparam, hotkey_status_tone(msg));
+                    LRESULT(0)
+                }
+                WM_APP_SETTINGS_LANG => {
+                    handle_language_message(hwnd, wparam);
+                    LRESULT(0)
+                }
+                WM_APP_SETTINGS_TOPMOST => {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                    LRESULT(0)
+                }
+                WM_CLOSE => {
+                    let _ = DestroyWindow(hwnd);
+                    LRESULT(0)
+                }
+                WM_DESTROY => {
+                    handle_destroy();
+                    LRESULT(0)
+                }
+                _ => DefWindowProcW(hwnd, msg, wparam, lparam),
             }
-            WM_APP_SETTINGS_REFRESH => {
-                handle_refresh_message(lparam);
-                LRESULT(0)
-            }
-            WM_APP_SETTINGS_FOCUS => {
-                let _ = SetForegroundWindow(hwnd);
-                LRESULT(0)
-            }
-            WM_APP_SETTINGS_HK_ERROR | WM_APP_SETTINGS_HK_NOTICE => {
-                handle_hotkey_message_text(lparam, hotkey_status_tone(msg));
-                LRESULT(0)
-            }
-            WM_APP_SETTINGS_LANG => {
-                handle_language_message(hwnd, wparam);
-                LRESULT(0)
-            }
-            WM_APP_SETTINGS_TOPMOST => {
-                let _ = SetWindowPos(
-                    hwnd,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-                LRESULT(0)
-            }
-            WM_CLOSE => {
-                let _ = DestroyWindow(hwnd);
-                LRESULT(0)
-            }
-            WM_DESTROY => {
-                handle_destroy();
-                LRESULT(0)
-            }
-            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-        }
-    }
+        },
+        || unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    )
 }
 
 /// The settings window's small and large icon, kept alive for as long as the
@@ -1989,7 +1987,7 @@ fn set_window_icons(hwnd: HWND, dpi: u32) -> Option<WindowIcons> {
 /// of the two `borrow_mut()` call sites in this module (see
 /// [`with_window_state`]'s doc comment) — safe because it runs before
 /// `WINDOW_STATE` is reachable at all: every `with_window_state`/
-/// `handle_destroy` reader goes through that same thread-local, and nothing
+/// `release_window_state` reader goes through that same thread-local, and nothing
 /// can call in through it before this line has run for the first time.
 ///
 /// # Errors
@@ -1999,7 +1997,6 @@ fn set_window_icons(hwnd: HWND, dpi: u32) -> Option<WindowIcons> {
 /// state was left behind — nothing to unwind.
 fn create_settings_window(
     tx: &Sender<BrightnessMessage>,
-    hwnd_slot: &Arc<AtomicIsize>,
     snapshot: &SettingsSnapshot,
 ) -> Result<HWND> {
     let class_name = ensure_settings_class_registered()?;
@@ -2063,7 +2060,6 @@ fn create_settings_window(
         hwnd,
         lang: Cell::new(lang),
         sender: tx.clone(),
-        hwnd_slot: Arc::clone(hwnd_slot),
         font_regular: Cell::new(font_regular),
         font_bold: Cell::new(font_bold),
         dpi: Cell::new(dpi),
@@ -2172,38 +2168,49 @@ fn drain_pending_payload_messages(hwnd: HWND) {
     }
 }
 
-/// Runs the settings window on the calling thread: creates it, stores its
-/// `HWND` into the shared slot, then pumps messages until the window closes.
-/// Spawned fresh by [`SettingsSinkImpl::open`] per activation; returns (and
-/// the thread ends) once the message loop exits.
-fn run_settings_window(
-    tx: &Sender<BrightnessMessage>,
-    hwnd_slot: &Arc<AtomicIsize>,
-    snapshot: &SettingsSnapshot,
-) {
-    let hwnd = match create_settings_window(tx, hwnd_slot, snapshot) {
+/// Takes down a window after one of its callbacks panicked. Every callback
+/// has answered with the default procedure since then, so `WM_DESTROY` no
+/// longer reaches [`handle_destroy`] and this does that work in its place.
+fn abandon_window(hwnd: HWND, claim: &SlotClaim) {
+    log::error!("Closing the settings window: one of its handlers panicked");
+    // First, so nothing more is posted to a window on its way out — and so
+    // hotkeys an open capture field had suspended come back without waiting.
+    claim.release();
+    // Before `DestroyWindow`, which discards what is still queued for the
+    // window without freeing a payload.
+    drain_pending_payload_messages(hwnd);
+    // Before `DestroyWindow` as well: the class background can only be put
+    // back through a live window.
+    release_window_state();
+    // SAFETY: this thread created `hwnd`, and only the creating thread may
+    // destroy a window. If a close was already under way when the panic
+    // struck, the handle is stale by now and the call fails without harm.
+    unsafe {
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+/// Runs the settings window on the calling thread: creates it, publishes its
+/// `HWND` through `claim`, then pumps messages until the window closes or a
+/// callback panics. Spawned fresh by [`SettingsSinkImpl::open`] per
+/// activation; the thread ends when this returns or unwinds, and dropping
+/// `claim` then tells the controller.
+fn run_settings_window(claim: &SlotClaim, snapshot: &SettingsSnapshot) {
+    let hwnd = match create_settings_window(&claim.tx, snapshot) {
         Ok(hwnd) => hwnd,
         Err(e) => {
             log::error!(error:% = e; "Failed to create settings window");
-            // Release the "opening" claim so a later activation can retry
-            // instead of finding the slot permanently stuck.
-            hwnd_slot.store(0, Ordering::SeqCst);
-            // Creation never reached handle_destroy, which is the usual
-            // sender of this message, so send it here — otherwise the
-            // controller's settings_open latches true for the rest of the
-            // process's life.
-            if let Err(e) = tx.send(BrightnessMessage::SettingsClosed) {
-                log::warn!(error:% = e; "Failed to send SettingsClosed (controller channel closed?)");
-            }
             return;
         }
     };
 
-    hwnd_slot.store(hwnd_to_isize(hwnd), Ordering::SeqCst);
+    claim.publish(hwnd);
     log::debug!("Settings window created");
 
     let mut msg = MSG::default();
-    while unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.0 > 0 {
+    // The guard is checked before the first message too: creation runs the
+    // controls' callbacks, and one of those may already have panicked.
+    while !guard::tripped() && unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.0 > 0 {
         if unsafe { IsDialogMessageW(hwnd, &raw const msg) }.as_bool() {
             continue;
         }
@@ -2213,7 +2220,11 @@ fn run_settings_window(
         }
     }
 
-    drain_pending_payload_messages(hwnd);
+    if guard::tripped() {
+        abandon_window(hwnd, claim);
+    } else {
+        drain_pending_payload_messages(hwnd);
+    }
     log::debug!("Settings window message loop ended");
 }
 
@@ -2228,26 +2239,72 @@ fn run_settings_window(
 /// focus a window that does not exist yet — it sees this value and no-ops.
 const OPENING: isize = -1;
 
+/// One activation's hold on the sink's handle slot, from the [`OPENING`]
+/// claim until its window is gone. Letting go frees the slot and reports
+/// `SettingsClosed`, and `Drop` does it on every way out the settings thread
+/// has — a spawn that failed, a creation that failed or panicked, a closed
+/// window. Without both, Settings stays unopenable and the controller keeps
+/// believing a window is open.
+struct SlotClaim {
+    tx: Sender<BrightnessMessage>,
+    slot: Arc<AtomicIsize>,
+    /// Set by the first [`Self::release`], so a claim taken after it is never
+    /// cleared by this one.
+    released: Cell<bool>,
+}
+
+impl SlotClaim {
+    /// Claims an empty slot. `Err` carries what the slot holds instead:
+    /// [`OPENING`], or the handle of the window that is already open.
+    fn take(
+        tx: &Sender<BrightnessMessage>,
+        slot: &Arc<AtomicIsize>,
+    ) -> std::result::Result<Self, isize> {
+        slot.compare_exchange(0, OPENING, Ordering::SeqCst, Ordering::SeqCst)?;
+        Ok(Self {
+            tx: tx.clone(),
+            slot: Arc::clone(slot),
+            released: Cell::new(false),
+        })
+    }
+
+    /// Replaces [`OPENING`] with the created window, which the sink can post
+    /// to from here on.
+    fn publish(&self, hwnd: HWND) {
+        self.slot.store(hwnd_to_isize(hwnd), Ordering::SeqCst);
+    }
+
+    /// Frees the slot and reports the window closed; a second call does
+    /// nothing.
+    fn release(&self) {
+        if self.released.replace(true) {
+            return;
+        }
+        self.slot.store(0, Ordering::SeqCst);
+        if let Err(e) = self.tx.send(BrightnessMessage::SettingsClosed) {
+            log::warn!(error:% = e; "Failed to send SettingsClosed (controller channel closed?)");
+        }
+    }
+}
+
+impl Drop for SlotClaim {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 /// [`SettingsSink`] backed by a real Win32 window on its own thread.
 ///
 /// `hwnd` is `0` when no window is open, [`OPENING`] while one is being
 /// created, otherwise the real `HWND`. It crosses the thread boundary as an
 /// `AtomicIsize` rather than a raw `HWND` because `HWND` is a pointer type
 /// and not `Send`/`Sync` — the same seam shape `TrayStatusHandle` uses for
-/// the tray window's handle. The slot is claimed with a `compare_exchange`
-/// in `open()` *before* spawning, not written after the window finishes
+/// the tray window's handle. The slot is claimed ([`SlotClaim`]) in `open()`
+/// *before* spawning, not written after the window finishes
 /// creating: creation is not instant (class registration, 45 child
 /// `CreateWindowExW` calls, two fonts, layout, population), and a second
 /// activation landing inside that window would otherwise see the slot still
 /// at `0` and spawn a duplicate window/thread.
-///
-/// Known limitation: if the spawned thread panics after the claim above but
-/// before `run_settings_window` stores the real handle, the slot is left
-/// stuck at [`OPENING`] and Settings can never be reopened without
-/// restarting the process. Nothing on that path unwraps, expects, or
-/// panics today, so it isn't reachable — this is recorded so a future
-/// change to that path is made with the failure mode in mind, in keeping
-/// with this project's fail-fast panic policy elsewhere.
 pub struct SettingsSinkImpl {
     tx: Sender<BrightnessMessage>,
     hwnd: Arc<AtomicIsize>,
@@ -2326,29 +2383,16 @@ impl SettingsSinkImpl {
 
 impl SettingsSink for SettingsSinkImpl {
     fn open(&mut self, snapshot: &SettingsSnapshot) {
-        match self
-            .hwnd
-            .compare_exchange(0, OPENING, Ordering::SeqCst, Ordering::SeqCst)
-        {
-            Ok(_) => {
-                let tx = self.tx.clone();
-                let hwnd_slot = Arc::clone(&self.hwnd);
+        match SlotClaim::take(&self.tx, &self.hwnd) {
+            Ok(claim) => {
                 let snapshot = snapshot.clone();
                 let spawned = std::thread::Builder::new()
                     .name("settings".to_string())
-                    .spawn(move || run_settings_window(&tx, &hwnd_slot, &snapshot));
+                    .spawn(move || run_settings_window(&claim, &snapshot));
                 if let Err(e) = spawned {
-                    // The slot is still OPENING, which every later activation
-                    // reads as "a window is on its way". Release it, or Settings
-                    // stays unopenable for the rest of the process.
-                    self.hwnd.store(0, Ordering::SeqCst);
+                    // Nothing to release here: the closure was dropped with
+                    // the failed spawn, and the claim inside it with it.
                     log::error!(error:% = e; "Failed to spawn settings window thread");
-                    // No thread means no window and so no handle_destroy, the
-                    // usual sender of this message; without it the controller's
-                    // settings_open latches true for the rest of the process.
-                    if let Err(e) = self.tx.send(BrightnessMessage::SettingsClosed) {
-                        log::warn!(error:% = e; "Failed to send SettingsClosed (controller channel closed?)");
-                    }
                 }
             }
             Err(OPENING) => {
@@ -2409,6 +2453,150 @@ mod tests {
 
     use super::super::layout::{ID_OSD_OPACITY_UPDOWN, ID_OSD_TIMEOUT_UPDOWN, ID_STEP_UPDOWN};
     use super::*;
+
+    struct Slot {
+        tx: Sender<BrightnessMessage>,
+        messages: Receiver<BrightnessMessage>,
+        value: Arc<AtomicIsize>,
+    }
+
+    impl Slot {
+        fn empty() -> Self {
+            let (tx, messages) = channel();
+            Self {
+                tx,
+                messages,
+                value: Arc::new(AtomicIsize::new(0)),
+            }
+        }
+
+        fn claim(&self) -> std::result::Result<SlotClaim, isize> {
+            SlotClaim::take(&self.tx, &self.value)
+        }
+
+        fn value(&self) -> isize {
+            self.value.load(Ordering::SeqCst)
+        }
+
+        fn closed_reports(&self) -> usize {
+            self.messages
+                .try_iter()
+                .filter(|message| matches!(message, BrightnessMessage::SettingsClosed))
+                .count()
+        }
+    }
+
+    #[test]
+    fn a_claim_marks_the_slot_as_opening_and_refuses_a_second_one() {
+        let slot = Slot::empty();
+        let _claim = slot.claim().expect("an empty slot can be claimed");
+
+        assert_eq!(slot.value(), OPENING);
+        assert_eq!(slot.claim().err(), Some(OPENING));
+        assert_eq!(slot.closed_reports(), 0);
+    }
+
+    #[test]
+    fn a_second_activation_finds_the_window_a_claim_published() {
+        let slot = Slot::empty();
+        let claim = slot.claim().expect("an empty slot can be claimed");
+
+        claim.publish(hwnd_from_isize(0x1234));
+
+        assert_eq!(slot.claim().err(), Some(0x1234));
+    }
+
+    #[test]
+    fn dropping_a_claim_frees_the_slot_and_reports_the_window_closed() {
+        let slot = Slot::empty();
+        let claim = slot.claim().expect("an empty slot can be claimed");
+        claim.publish(hwnd_from_isize(0x1234));
+
+        drop(claim);
+
+        assert_eq!(slot.value(), 0);
+        assert_eq!(slot.closed_reports(), 1);
+    }
+
+    #[test]
+    fn a_panic_unwinding_past_a_claim_frees_the_slot_and_reports_the_window_closed() {
+        let slot = Slot::empty();
+        let claim = slot.claim().expect("an empty slot can be claimed");
+
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _claim = claim;
+            panic!("window creation bug");
+        }));
+
+        assert!(unwound.is_err());
+        assert_eq!(slot.value(), 0);
+        assert_eq!(slot.closed_reports(), 1);
+    }
+
+    #[test]
+    fn a_claim_released_early_does_not_report_or_free_again_when_dropped() {
+        let slot = Slot::empty();
+        let claim = slot.claim().expect("an empty slot can be claimed");
+        claim.publish(hwnd_from_isize(0x1234));
+        claim.release();
+        let _newer = slot.claim().expect("a released slot can be claimed again");
+
+        drop(claim);
+
+        assert_eq!(slot.value(), OPENING);
+        assert_eq!(slot.closed_reports(), 1);
+    }
+
+    /// How often `needle` occurs in the settings module's shipped code:
+    /// every file's lines up to its test module, comments left out. The whole
+    /// module, not this file alone, because its callbacks re-enter one
+    /// another.
+    fn occurrences_in_shipped_settings_code(needle: &str) -> usize {
+        const SOURCES: [&str; 8] = [
+            include_str!("capture.rs"),
+            include_str!("dark.rs"),
+            include_str!("guard.rs"),
+            include_str!("layout.rs"),
+            include_str!("measure.rs"),
+            include_str!("mod.rs"),
+            include_str!("plan.rs"),
+            include_str!("window.rs"),
+        ];
+        SOURCES
+            .iter()
+            .flat_map(|source| {
+                source
+                    .lines()
+                    .take_while(|line| line.trim_end() != "mod tests {")
+            })
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| line.matches(needle).count())
+            .sum()
+    }
+
+    #[test]
+    fn the_settings_module_takes_a_mutable_refcell_borrow_in_exactly_two_places() {
+        assert_eq!(
+            occurrences_in_shipped_settings_code(".borrow_mut()"),
+            2,
+            "a third `borrow_mut()` panics the first time a callback further up \
+             the stack still holds a shared borrow; read `with_window_state` \
+             before raising this number"
+        );
+    }
+
+    #[test]
+    fn the_window_state_is_reached_directly_in_exactly_three_places() {
+        // What the `borrow_mut()` count cannot see: `take`, `replace` or a
+        // `try_borrow_mut` on the cell borrow it mutably as well.
+        assert_eq!(
+            occurrences_in_shipped_settings_code("WINDOW_STATE.with("),
+            3,
+            "everything but `with_window_state`, `release_window_state` and the \
+             initial population goes through `with_window_state`; read its doc \
+             comment before adding a fourth direct use"
+        );
+    }
 
     fn dpi_change(dpi: u32, left: i32) -> DpiChange {
         DpiChange {
@@ -2873,7 +3061,6 @@ mod tests {
                 hwnd: host,
                 lang: Cell::new(Lang::default()),
                 sender,
-                hwnd_slot: Arc::new(AtomicIsize::new(0)),
                 font_regular: Cell::new(HFONT::default()),
                 font_bold: Cell::new(HFONT::default()),
                 dpi: Cell::new(96),

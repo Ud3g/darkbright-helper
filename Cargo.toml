@@ -89,5 +89,6 @@ lto = "fat"
 codegen-units = 1
 # `panic` deliberately stays at its default, "unwind". "abort" would shrink the
 # executable further, but a panicking worker thread has to unwind for its
-# death to be noticed and the thread respawned — see the panic policy under
+# death to be noticed and the thread respawned, and the settings window's
+# panic guard has nothing to catch without it — see the panic policy under
 # "Worker Supervision & State Watchdog" in docs/architecture.md.

@@ -25,12 +25,15 @@
 //! touches a device context — lives in [`measure`]; the hotkey capture
 //! control is its own self-contained window class in [`capture`]; every
 //! control's dark-mode painting (custom draw, window subclassing, the
-//! `WM_CTLCOLOR*` colour table) lives in [`dark`]; everything else — window
+//! `WM_CTLCOLOR*` colour table) lives in [`dark`]; the panic guard all five
+//! callbacks run under — a panic in one closes the window instead of
+//! aborting the app — lives in [`guard`]; everything else — window
 //! creation, control wiring, the message loop and the `SettingsSink` seam —
 //! lives in [`window`].
 
 mod capture;
 mod dark;
+mod guard;
 mod layout;
 mod measure;
 mod plan;
