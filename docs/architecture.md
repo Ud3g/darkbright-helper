@@ -576,9 +576,9 @@ JSON rather than a binary or bespoke format for two reasons that both outlive th
 file is human-readable, so a user chasing a problem can inspect and hand-edit it without a
 tool, and it is portable to Linux, where a future port would read the very same file.
 
-**`version` Field:** No migration logic exists yet. A value other than the current schema version logs a warning at load; the fields are interpreted as the current schema (unknown fields are dropped by the parser) and the value is reset to the current version, so later writes describe what the file actually contains.
+**`version` Field:** No migration logic exists yet. A value other than the current schema version logs a warning at load; the fields are interpreted as the current schema and the value is reset to the current version, so later writes say how the known fields were read. After a downgrade the newer version's fields stay in the file as unknown keys (see "Unknown keys" below) but under the older version number; what `version` should do on a mismatch is left open until a second schema version exists.
 
-**`monitors` Field:** Reserved for future per-monitor settings (e.g., min/max limits, custom step sizes, DDC disable). Empty `{}` for MVP. Schema will be defined based on real-world user feedback after v1.0. A non-empty map logs a warning at load ("not yet implemented"); entries are preserved and round-trip through saves so hand-written settings survive until the feature exists. Note that neither the key format (how a monitor is addressed in this map) nor the value shape is a contract yet — surviving hand-written entries may not match the eventual schema and may need manual migration when the feature lands.
+**`monitors` Field:** Reserved for future per-monitor settings (e.g., min/max limits, custom step sizes, DDC disable). Empty `{}` for MVP. Schema will be defined based on real-world user feedback after v1.0. A non-empty map logs a warning at load ("not yet implemented"); entries are preserved and round-trip through saves so hand-written settings survive until the feature exists. That covers every key in an entry, known to this version or not, and an entry is written back with the keys it had: one that sets `min_brightness` alone does not come back with `null` members for the other two (an explicit `null` there means "unset" and is not written back either). The three keys the code already names (`min_brightness`, `max_brightness`, `ddc_disabled`) are typed, so a value of the wrong type in one of them makes the file unparseable like any other type error. Note that neither the key format (how a monitor is addressed in this map) nor the value shape is a contract yet — surviving hand-written entries may not match the eventual schema and may need manual migration when the feature lands.
 
 **When changes take effect:** it depends on *how* the change is made, and the split is a
 design decision rather than an accident.
@@ -638,11 +638,16 @@ When a config value is invalid (e.g., `step_percent: 200`, `timeout_ms: 50`):
 - Use the default value for that field
 - Continue startup normally
 
-**Unknown keys** (typos, misplaced settings) are logged as warnings at load
-with their full path (e.g. `hotkeys.brightnes_up`) — never fatal, the parser
-simply drops them. The check diffs the raw file against the parsed config's
-own serialization, so there is no hand-maintained key list; the `monitors`
-map's contents are exempt (its key format is not yet a contract).
+**Unknown keys** (typos, misplaced settings, a newer version's fields) are logged as
+warnings at load with their full path (e.g. `hotkeys.brightnes_up`) — never fatal. They have
+no effect, and they stay in the file: every config struct ends in a flattened catch-all map
+(`UnknownKeys` in `core/config.rs`) for the members it has no field for, so what was loaded
+is what gets written, with its value, by all three writers — the settings window's direct
+save, its merge onto an externally edited file, and the `.bak` refresh. Only a kept key's
+position inside its object is not preserved. The warning is read off those maps, so there is
+no hand-maintained key list — only the list of sections in `Config::unknown_keys`, which a
+test checks against the default config's own shape. The contents of the `monitors` map are
+exempt from the warning (its key format is not yet a contract) and kept the same way.
 
 | Field | Valid Range | Default |
 |-------|-------------|---------|
@@ -711,7 +716,11 @@ In `core/config.rs`:
 
 1. The struct field with a serde default, so an older config file without the key still
    loads: `#[serde(default = "default_…")]` plus the function, or the bare
-   `#[serde(default)]` when `Default::default()` is already the value you want.
+   `#[serde(default)]` when `Default::default()` is already the value you want. A new
+   *section* struct also ends in the flattened `unknown: UnknownKeys` member and gets a row
+   in `Config::unknown_keys`; a test built from the default config's own shape fails if
+   either is missing. Both that test and the report walk one level: an object nested
+   *inside* a section would need them extended.
 2. An arm in `validate_and_fix` that substitutes the default for an out-of-range value and
    logs an error — never fatal.
 3. A line in `Config::restore_defaults`, unless the field is deliberately preserved across a
@@ -1857,7 +1866,9 @@ because a file that only parses after repair counts as unparseable here and
 must not be silently discarded — then calls `Config::overlay_dirty` to copy
 only the fields this dialog session actually changed onto the disk config,
 and writes the merge. An external hand-edit of an untouched field therefore
-survives on disk. If the changed file no longer parses at all, the save
+survives on disk, and so do the file's unknown keys: the raw parse carries
+the disk file's own, not the ones the app loaded at startup. If the changed
+file no longer parses at all, the save
 result is `SaveResult::Deferred` (stays dirty, retried on the next change) —
 except with `force: true` (close/quit), which overwrites rather than losing
 the session's changes; an unparseable file would be default-substituted at

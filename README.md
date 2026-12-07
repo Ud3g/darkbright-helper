@@ -130,7 +130,9 @@ Two things the settings window cannot show you:
 
 Valid ranges and defaults for every field are tabulated in
 [`docs/architecture.md`](docs/architecture.md) §4. An out-of-range value is logged as an
-error and replaced with the default — a bad config never stops the app from starting. The
+error and replaced with the default — a bad config never stops the app from starting. A key
+the app does not know is left in the file, value and all; outside `monitors` it is also
+logged as a warning. The
 interface follows the Windows display language (Czech, Dutch, English, French, German, Greek,
 Indonesian, Italian, Japanese, Korean, Polish, Brazilian Portuguese, Russian, Simplified
 Chinese, Spanish, Traditional Chinese, Turkish, Ukrainian or Vietnamese) and can be pinned

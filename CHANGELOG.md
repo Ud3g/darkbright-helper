@@ -5,6 +5,13 @@ history lives in the git log.
 
 ## [Unreleased]
 
+### Fixed
+
+- Saving settings no longer deletes keys in `config.json` that the app does not
+  know: hand-written `monitors` settings, a newer version's fields after a
+  downgrade, or a typo still waiting to be fixed. Monitor entries are also no
+  longer filled up with `null` values.
+
 ## [0.14.0] — 2026-12-04
 
 ### Added
