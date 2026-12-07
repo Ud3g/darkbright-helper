@@ -167,6 +167,7 @@ impl ConfigStore for WindowsConfigStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::config::FILE_WITH_UNKNOWN_KEYS;
     use std::fs;
 
     /// A unique temp path per test (and per process), so parallel test runs
@@ -268,6 +269,66 @@ mod tests {
         let contents = fs::read_to_string(&path).expect("read after forced save");
         let saved: Config = serde_json::from_str(&contents).expect("forced save must parse");
         assert_eq!(saved.brightness.step_percent, 12);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    /// [`FILE_WITH_UNKNOWN_KEYS`] with the step changed to 9 and nothing
+    /// else touched: what a save of that one setting has to leave on disk.
+    fn fixture_with_step_9() -> serde_json::Value {
+        let mut expected: serde_json::Value =
+            serde_json::from_str(FILE_WITH_UNKNOWN_KEYS).expect("parse fixture");
+        expected["brightness"]["step_percent"] = 9.into();
+        expected
+    }
+
+    fn read_value(path: &Path) -> serde_json::Value {
+        let contents = fs::read_to_string(path).expect("read saved config");
+        serde_json::from_str(&contents).expect("parse saved config")
+    }
+
+    #[test]
+    fn a_direct_save_keeps_every_unknown_key_and_adds_no_nulls() {
+        let path = unique_path("unknown-direct");
+        fs::write(&path, FILE_WITH_UNKNOWN_KEYS).expect("write config");
+        let (mut ours, _) = Config::load_from(&path).expect("load config");
+        let mut store = WindowsConfigStore::new(Some(path.clone()));
+
+        ours.brightness.step_percent = 9;
+        let dirty = SettingsDirty {
+            step_percent: true,
+            ..Default::default()
+        };
+        assert_eq!(store.save(&ours, &dirty, false), SaveResult::Saved);
+
+        assert_eq!(read_value(&path), fixture_with_step_9());
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_merge_save_keeps_every_unknown_key_of_the_edited_file() {
+        let path = unique_path("unknown-merge");
+        fs::write(
+            &path,
+            serde_json::to_string_pretty(&Config::default()).expect("serialize default"),
+        )
+        .expect("write initial config");
+        let mut store = WindowsConfigStore::new(Some(path.clone()));
+
+        // The hand edit lands while the app runs with a config that has none
+        // of these keys; a direct write would lose all of them.
+        fs::write(&path, FILE_WITH_UNKNOWN_KEYS).expect("write external edit");
+
+        let mut ours = Config::default();
+        ours.brightness.step_percent = 9;
+        let dirty = SettingsDirty {
+            step_percent: true,
+            ..Default::default()
+        };
+        assert_eq!(store.save(&ours, &dirty, false), SaveResult::Saved);
+
+        assert_eq!(read_value(&path), fixture_with_step_9());
 
         let _ = fs::remove_file(&path);
     }

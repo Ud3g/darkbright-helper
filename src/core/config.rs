@@ -108,6 +108,11 @@ impl SettingsDirty {
 // Configuration Structures
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// The members of a config object that this version has no field for,
+/// flattened into every config struct so each write puts them back: see
+/// "Unknown keys" in the configuration section of `docs/architecture.md`.
+type UnknownKeys = serde_json::Map<String, serde_json::Value>;
+
 /// Root configuration structure.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -140,6 +145,8 @@ pub struct Config {
     /// File-logging settings.
     #[serde(default)]
     pub logging: LoggingConfig,
+    #[serde(flatten)]
+    unknown: UnknownKeys,
 }
 
 /// Hotkey configuration.
@@ -161,17 +168,24 @@ pub struct HotkeyConfig {
     /// suspicious behavior. Disabled by default to avoid false positives.
     #[serde(default)]
     pub intercept_brightness_keys: bool,
+    #[serde(flatten)]
+    unknown: UnknownKeys,
 }
 
 /// Per-monitor configuration (reserved for future use).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct MonitorConfig {
     /// Minimum brightness limit for this monitor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) min_brightness: Option<u8>,
     /// Maximum brightness limit for this monitor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) max_brightness: Option<u8>,
     /// Disable DDC for this monitor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) ddc_disabled: Option<bool>,
+    #[serde(flatten)]
+    unknown: UnknownKeys,
 }
 
 /// OSD appearance configuration.
@@ -183,6 +197,8 @@ pub struct OsdConfig {
     /// OSD window opacity (0.1-1.0).
     #[serde(default = "default_osd_opacity")]
     pub opacity: f32,
+    #[serde(flatten)]
+    unknown: UnknownKeys,
 }
 
 /// Brightness adjustment configuration.
@@ -191,6 +207,8 @@ pub struct BrightnessConfig {
     /// Brightness change per keypress (1-50%).
     #[serde(default = "default_step_percent")]
     pub step_percent: u8,
+    #[serde(flatten)]
+    unknown: UnknownKeys,
 }
 
 /// File-logging configuration.
@@ -209,6 +227,8 @@ pub struct LoggingConfig {
     /// diagnostic artifact, not a default.
     #[serde(default = "default_file_log_level")]
     pub file_level: String,
+    #[serde(flatten)]
+    unknown: UnknownKeys,
 }
 
 /// Refresh/resync configuration.
@@ -226,6 +246,8 @@ pub(crate) struct RefreshConfig {
     /// a refresh is triggered first. (0 = disabled). Range: 0-600 (10 min max).
     #[serde(default = "default_refresh_inactivity")]
     pub(crate) inactivity_seconds: u32,
+    #[serde(flatten)]
+    unknown: UnknownKeys,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -278,6 +300,7 @@ impl Default for Config {
             brightness: BrightnessConfig::default(),
             refresh: RefreshConfig::default(),
             logging: LoggingConfig::default(),
+            unknown: UnknownKeys::new(),
         }
     }
 }
@@ -288,6 +311,7 @@ impl Default for HotkeyConfig {
             brightness_up: default_hotkey_up(),
             brightness_down: default_hotkey_down(),
             intercept_brightness_keys: false,
+            unknown: UnknownKeys::new(),
         }
     }
 }
@@ -297,6 +321,7 @@ impl Default for OsdConfig {
         Self {
             timeout_ms: default_osd_timeout(),
             opacity: default_osd_opacity(),
+            unknown: UnknownKeys::new(),
         }
     }
 }
@@ -305,6 +330,7 @@ impl Default for BrightnessConfig {
     fn default() -> Self {
         Self {
             step_percent: default_step_percent(),
+            unknown: UnknownKeys::new(),
         }
     }
 }
@@ -314,6 +340,7 @@ impl Default for RefreshConfig {
         Self {
             periodic_seconds: default_refresh_periodic(),
             inactivity_seconds: default_refresh_inactivity(),
+            unknown: UnknownKeys::new(),
         }
     }
 }
@@ -323,6 +350,7 @@ impl Default for LoggingConfig {
         Self {
             file_enabled: false,
             file_level: default_file_log_level(),
+            unknown: UnknownKeys::new(),
         }
     }
 }
@@ -345,7 +373,7 @@ fn log_safe_file_name(path: &std::path::Path) -> String {
 }
 
 /// One thing the loader had to say about the file: a repaired value, a
-/// version mismatch, an ignored key.
+/// version mismatch, an unknown key.
 ///
 /// Returned as data instead of logged where it is found. Whether the file
 /// log is wanted, and at which level, is itself a config setting, so that
@@ -355,7 +383,8 @@ fn log_safe_file_name(path: &std::path::Path) -> String {
 /// so a user-submitted log shows the repairs that shaped the run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigNotice {
-    /// A key the schema does not know; serde dropped it silently.
+    /// A key this version has no field for. It has no effect and stays in
+    /// the file.
     UnknownKey {
         /// Dotted path of the key, e.g. `hotkeys.brightnes_up`.
         key: String,
@@ -430,7 +459,7 @@ impl ConfigNotice {
     pub fn log(&self) {
         match self {
             Self::UnknownKey { key } => {
-                log::warn!(key:% = key; "Unknown config key ignored — check for typos");
+                log::warn!(key:% = key; "Unknown config key has no effect and is kept in the file — check for typos");
             }
             Self::VersionMismatch { found } => {
                 log::warn!(
@@ -563,50 +592,25 @@ impl Config {
         Self::default_dir().map(|dir| dir.join("config.json"))
     }
 
-    /// Collects dotted paths of keys present in `file` but absent from
-    /// `schema`, recursing into nested objects. `schema` is the parsed
-    /// config's own serialization, so it contains exactly the known keys —
-    /// no hand-maintained key list to drift. (Precondition: no field uses
-    /// `skip_serializing_if`, which would false-positive here.)
-    fn unknown_keys(file: &serde_json::Value, schema: &serde_json::Value) -> Vec<String> {
-        let mut found = Vec::new();
-        Self::collect_unknown_keys(file, schema, "", &mut found);
-        found
-    }
-
-    /// Walks `file` and `schema` in parallel, appending the dotted path of
-    /// every key present in the file but not in the schema to `found`.
-    ///
-    /// Recurses into objects that exist on both sides; `prefix` carries the
-    /// dotted path built so far, and is empty at the top level.
-    fn collect_unknown_keys(
-        file: &serde_json::Value,
-        schema: &serde_json::Value,
-        prefix: &str,
-        found: &mut Vec<String>,
-    ) {
-        let (serde_json::Value::Object(file_map), serde_json::Value::Object(schema_map)) =
-            (file, schema)
-        else {
-            return;
-        };
-        for (key, file_value) in file_map {
-            let path = if prefix.is_empty() {
-                key.clone()
-            } else {
-                format!("{prefix}.{key}")
-            };
-            match schema_map.get(key) {
-                None => found.push(path),
-                // The monitors map holds user-chosen monitor ids (format not
-                // yet a contract); its contents are exempt from the diff — a
-                // non-empty map already gets its own load warning.
-                Some(_) if prefix.is_empty() && key == "monitors" => {}
-                Some(schema_value) => {
-                    Self::collect_unknown_keys(file_value, schema_value, &path, found);
-                }
-            }
-        }
+    /// Dotted paths of the keys this version has no field for: the top
+    /// level first, then each section. A `monitors` entry's are left out —
+    /// that map's shape is no contract yet, and a non-empty one raises
+    /// [`ConfigNotice::MonitorsIgnored`] anyway.
+    fn unknown_keys(&self) -> Vec<String> {
+        let sections = [
+            ("hotkeys", &self.hotkeys.unknown),
+            ("osd", &self.osd.unknown),
+            ("brightness", &self.brightness.unknown),
+            ("refresh", &self.refresh.unknown),
+            ("logging", &self.logging.unknown),
+        ];
+        self.unknown
+            .keys()
+            .cloned()
+            .chain(sections.into_iter().flat_map(|(section, unknown)| {
+                unknown.keys().map(move |key| format!("{section}.{key}"))
+            }))
+            .collect()
     }
 
     /// Loads configuration from a specific path, returning it together with
@@ -625,21 +629,13 @@ impl Config {
         let mut config: Self = serde_json::from_str(&contents)
             .map_err(|e| BrightnessError::config_parse(&path_str, e))?;
 
-        // Serde drops unrecognized keys silently while every field has a
-        // default, so a typo becomes a setting that silently does nothing.
-        // Diff the raw file against the parsed config's serialization and
-        // report each — never fatal.
-        let mut notices = Vec::new();
-        if let (Ok(raw), Ok(schema)) = (
-            serde_json::from_str::<serde_json::Value>(&contents),
-            serde_json::to_value(&config),
-        ) {
-            notices.extend(
-                Self::unknown_keys(&raw, &schema)
-                    .into_iter()
-                    .map(|key| ConfigNotice::UnknownKey { key }),
-            );
-        }
+        // Every field has a default, so a typo is a setting that silently
+        // does nothing unless it is reported.
+        let mut notices: Vec<_> = config
+            .unknown_keys()
+            .into_iter()
+            .map(|key| ConfigNotice::UnknownKey { key })
+            .collect();
 
         notices.extend(config.validate_and_fix());
         Ok((config, notices))
@@ -777,10 +773,9 @@ impl Config {
         let mut notices = Vec::new();
 
         // Version check: no migration logic exists, so all that can be done
-        // honestly is warn and interpret the fields as the current schema
-        // (unknown fields were already dropped by serde). Resetting the value
-        // keeps later writes (backup mirror, save) truthful about what the
-        // in-memory config actually is after repair.
+        // honestly is warn and interpret the fields as the current schema.
+        // Resetting the value keeps later writes (backup mirror, save)
+        // truthful about how the known fields were read.
         if self.version != CONFIG_VERSION {
             notices.push(ConfigNotice::VersionMismatch {
                 found: self.version,
@@ -922,9 +917,9 @@ impl Config {
     /// Resets the eleven user-facing settings to their defaults, field by
     /// field.
     ///
-    /// Never swaps in [`Config::default()`] wholesale: `monitors` entries are
-    /// a user-visible, hand-editable part of `config.json` and must survive a
-    /// restore, and `version` is preserved rather than reset.
+    /// Never swaps in [`Config::default()`] wholesale: `monitors` entries and
+    /// unknown keys are hand-written parts of `config.json` and must survive
+    /// a restore, and `version` is preserved rather than reset.
     pub(crate) fn restore_defaults(&mut self) {
         self.language = default_language();
         self.hotkeys.brightness_up = default_hotkey_up();
@@ -986,6 +981,47 @@ impl Config {
         }
     }
 }
+
+/// A complete, valid `config.json` carrying keys this version has no field
+/// for at every level: top level, each section, and a `monitors` entry that
+/// sets one of its three known keys.
+/// Shared with the config store's tests, which cover the other write paths.
+#[cfg(test)]
+pub(crate) const FILE_WITH_UNKNOWN_KEYS: &str = r#"{
+  "version": 1,
+  "language": "system",
+  "hotkeys": {
+    "brightness_up": "Ctrl+Shift+Up",
+    "brightness_down": "Ctrl+Shift+Down",
+    "intercept_brightness_keys": false,
+    "future_hotkey": "Alt+F9"
+  },
+  "monitors": {
+    "DEL U2722D": {
+      "min_brightness": 10,
+      "custom_step": 2,
+      "curve": { "points": [0, 40, 100] }
+    }
+  },
+  "osd": {
+    "timeout_ms": 1000,
+    "opacity": 0.5,
+    "future_osd": { "corner": "top-left", "margin": [8, 16] }
+  },
+  "brightness": { "step_percent": 5, "future_brightness": 1.5 },
+  "refresh": {
+    "periodic_seconds": 60,
+    "inactivity_seconds": 30,
+    "future_refresh": true
+  },
+  "logging": {
+    "file_enabled": false,
+    "file_level": "info",
+    "future_logging": "verbose"
+  },
+  "future_top_level": true,
+  "future_section": { "nested": { "deep": [1, "two", { "three": 3 }] } }
+}"#;
 
 #[cfg(test)]
 mod tests {
@@ -1165,50 +1201,115 @@ mod tests {
         assert_eq!(notices, vec![ConfigNotice::MonitorsIgnored { entries: 1 }]);
     }
 
-    // ── Unknown-key detection ────────────────────────────────────────────
+    // ── Unknown keys: kept and reported ──────────────────────────────────
 
-    fn schema_value() -> serde_json::Value {
-        serde_json::to_value(Config::default()).unwrap()
+    fn fixture_value() -> serde_json::Value {
+        serde_json::from_str(FILE_WITH_UNKNOWN_KEYS).unwrap()
+    }
+
+    /// Loads [`FILE_WITH_UNKNOWN_KEYS`] from a directory of its own, which
+    /// the caller removes.
+    fn load_fixture(label: &str) -> (ConfigLoad, PathBuf) {
+        let test_dir = std::env::temp_dir().join(format!(
+            "darkbright_test_unknown_keys_{label}_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&test_dir);
+        fs::create_dir_all(&test_dir).expect("create test dir");
+        let config_path = test_dir.join("config.json");
+        fs::write(&config_path, FILE_WITH_UNKNOWN_KEYS).expect("write primary");
+        (Config::load_or_recover(&config_path), test_dir)
     }
 
     #[test]
-    fn unknown_top_level_key_is_reported() {
-        let file: serde_json::Value =
-            serde_json::from_str(r#"{ "version": 1, "brightnes": { "step_percent": 10 } }"#)
-                .unwrap();
-        assert_eq!(Config::unknown_keys(&file, &schema_value()), ["brightnes"]);
+    fn the_backup_refresh_keeps_every_unknown_key_and_adds_no_nulls() {
+        let (_, test_dir) = load_fixture("bak");
+
+        let backup = fs::read_to_string(test_dir.join("config.json.bak")).expect("read backup");
+        let backup: serde_json::Value = serde_json::from_str(&backup).expect("parse backup");
+        assert_eq!(backup, fixture_value());
+
+        let _ = fs::remove_dir_all(test_dir);
     }
 
     #[test]
-    fn unknown_nested_key_is_reported_with_full_path() {
-        let file: serde_json::Value =
-            serde_json::from_str(r#"{ "hotkeys": { "brightnes_up": "Alt+F1" } }"#).unwrap();
-        assert_eq!(
-            Config::unknown_keys(&file, &schema_value()),
-            ["hotkeys.brightnes_up"]
-        );
+    fn unknown_keys_are_reported_at_load_except_inside_monitors() {
+        let (load, test_dir) = load_fixture("report");
+        let _ = fs::remove_dir_all(test_dir);
+
+        // An unknown object is one report, not one per member; the monitor
+        // entry's `custom_step` and `curve` raise none.
+        let unknown = [
+            "future_section",
+            "future_top_level",
+            "hotkeys.future_hotkey",
+            "osd.future_osd",
+            "brightness.future_brightness",
+            "refresh.future_refresh",
+            "logging.future_logging",
+        ];
+        let mut expected: Vec<ConfigNotice> = unknown
+            .iter()
+            .map(|key| ConfigNotice::UnknownKey {
+                key: (*key).to_string(),
+            })
+            .collect();
+        expected.push(ConfigNotice::MonitorsIgnored { entries: 1 });
+        assert_eq!(load.notices, expected);
     }
 
     #[test]
-    fn known_keys_produce_no_reports() {
-        let file = serde_json::to_value(Config::default()).unwrap();
-        assert_eq!(
-            Config::unknown_keys(&file, &schema_value()),
-            Vec::<String>::new()
-        );
+    fn every_section_keeps_and_reports_a_key_it_does_not_know() {
+        // Built from the default config's own shape rather than a list of
+        // sections, so one added without the catch-all, or without its row
+        // in `unknown_keys`, fails here.
+        let mut file = serde_json::to_value(Config::default()).unwrap();
+        let root = file.as_object_mut().unwrap();
+        root.insert("typo".to_string(), 1.into());
+        let mut expected = vec!["typo".to_string()];
+        for (name, section) in root.iter_mut() {
+            // A member of `monitors` is a monitor entry, not a setting.
+            if name == "monitors" {
+                continue;
+            }
+            if let Some(section) = section.as_object_mut() {
+                section.insert("typo".to_string(), 1.into());
+                expected.push(format!("{name}.typo"));
+            }
+        }
+
+        let config: Config = serde_json::from_value(file.clone()).unwrap();
+
+        assert_eq!(serde_json::to_value(&config).unwrap(), file);
+        let mut reported = config.unknown_keys();
+        reported.sort();
+        expected.sort();
+        assert_eq!(reported, expected);
     }
 
     #[test]
-    fn monitors_subtree_is_exempt_from_unknown_key_reports() {
-        // Monitor ids are user-chosen and the map's format is not yet a
-        // contract; a non-empty map already gets its own load warning.
-        let file: serde_json::Value =
-            serde_json::from_str(r#"{ "monitors": { "DEL U2722D": { "future_setting": 1 } } }"#)
-                .unwrap();
-        assert_eq!(
-            Config::unknown_keys(&file, &schema_value()),
-            Vec::<String>::new()
-        );
+    fn a_type_error_in_a_known_key_still_fails_the_parse() {
+        // Only members without a field are buffered as loose JSON; a known
+        // key is still read as its own type.
+        for json in [
+            r#"{ "osd": { "timeout_ms": -5 } }"#,
+            r#"{ "brightness": { "step_percent": 999 } }"#,
+            r#"{ "monitors": { "M1": { "min_brightness": "10%" } } }"#,
+        ] {
+            assert!(serde_json::from_str::<Config>(json).is_err(), "{json}");
+        }
+    }
+
+    #[test]
+    fn restore_defaults_leaves_unknown_keys_alone() {
+        let mut config: Config = serde_json::from_str(FILE_WITH_UNKNOWN_KEYS).unwrap();
+
+        config.restore_defaults();
+
+        // The opacity is the fixture's one setting off its default.
+        let mut expected = fixture_value();
+        expected["osd"]["opacity"] = 1.0.into();
+        assert_eq!(serde_json::to_value(&config).unwrap(), expected);
     }
 
     #[test]
@@ -1706,6 +1807,7 @@ mod tests {
                 min_brightness: Some(10),
                 max_brightness: None,
                 ddc_disabled: None,
+                unknown: UnknownKeys::new(),
             },
         );
 

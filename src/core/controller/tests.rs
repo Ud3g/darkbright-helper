@@ -2857,10 +2857,8 @@ fn language_resolves_from_config_and_os_at_construction() {
     let c = test_controller_with(Config::default(), german_os(), base);
     assert_eq!(c.lang(), Lang::German);
 
-    let fixed = Config {
-        language: "en".to_string(),
-        ..Config::default()
-    };
+    let mut fixed = Config::default();
+    fixed.language = "en".to_string();
     let c = test_controller_with(fixed, german_os(), base);
     assert_eq!(c.lang(), Lang::English);
 
@@ -2929,10 +2927,8 @@ fn a_language_only_session_saves_on_close() {
 #[test]
 fn restore_defaults_pushes_the_os_language_after_the_refresh() {
     let base = Instant::now();
-    let fixed = Config {
-        language: "en".to_string(),
-        ..Config::default()
-    };
+    let mut fixed = Config::default();
+    fixed.language = "en".to_string();
     let mut c = test_controller_with(fixed, german_os(), base);
     assert_eq!(c.lang(), Lang::English);
 
