@@ -7,7 +7,9 @@
 //! ticks and watchdogs long enough to trip the refresh watchdog. The thread
 //! is spawned per open and exits when the window closes — there is no
 //! long-lived idle thread and no supervision, matching how rarely this
-//! window is used.
+//! window is used. A panic in one of its callbacks closes the window instead
+//! of aborting the app (see [`guard`]), the one exception to the panic
+//! policy every other callback in this process is under.
 //!
 //! Every group box the design mockup shows was replaced with a bold
 //! `STATIC` label plus an `SS_ETCHEDHORZ` separator: a dark-mode spike
@@ -25,12 +27,14 @@
 //! touches a device context — lives in [`measure`]; the hotkey capture
 //! control is its own self-contained window class in [`capture`]; every
 //! control's dark-mode painting (custom draw, window subclassing, the
-//! `WM_CTLCOLOR*` colour table) lives in [`dark`]; everything else — window
+//! `WM_CTLCOLOR*` colour table) lives in [`dark`]; the panic guard all five
+//! callbacks run under lives in [`guard`]; everything else — window
 //! creation, control wiring, the message loop and the `SettingsSink` seam —
 //! lives in [`window`].
 
 mod capture;
 mod dark;
+mod guard;
 mod layout;
 mod measure;
 mod plan;

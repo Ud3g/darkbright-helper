@@ -11,6 +11,9 @@ history lives in the git log.
   know: hand-written `monitors` settings, a newer version's fields after a
   downgrade, or a typo still waiting to be fixed. Monitor entries are also no
   longer filled up with `null` values.
+- An internal error in the settings window now closes only that window.
+  Hotkeys, OSD and dimming keep working, and Settings can be opened again
+  from the tray. Before, such an error ended the whole app.
 
 ## [0.14.0] — 2026-12-04
 

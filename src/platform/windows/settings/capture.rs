@@ -30,6 +30,7 @@ use crate::core::state::{BrightnessMessage, SettingChange};
 
 use super::super::hotkey::{bindings_conflict, hotkey_string, parse_hotkey};
 use super::dark;
+use super::guard;
 use super::layout::{ID_HK_DOWN, ID_HK_ERROR, ID_HK_UP};
 use super::window::{
     HotkeyStatusTone, get_text, post_change, send_message, set_text, wide, window_strings,
@@ -72,8 +73,8 @@ use super::window::{
 //       twice.
 //   capturing --rejected non-modifier keydown--> capturing (unchanged;
 //       shows an inline message on ID_HK_ERROR, no post)
-// Closing the window is the safety net under every path above: `WM_DESTROY`
-// (`handle_destroy`) always sends `SettingsClosed`, and the controller ends
+// Closing the window is the safety net under every path above: the settings
+// thread always sends `SettingsClosed` on its way out, and the controller ends
 // capture on it unconditionally (docs/architecture.md §14, "Capture
 // suspension protocol").
 
@@ -645,6 +646,18 @@ fn handle_capture_ncpaint(hwnd: HWND) -> bool {
     dark
 }
 
+/// `WM_PAINT`: [`paint_capture`] between `BeginPaint` and `EndPaint`.
+fn handle_capture_paint(hwnd: HWND) {
+    let mut ps = PAINTSTRUCT::default();
+    let hdc = unsafe { BeginPaint(hwnd, &raw mut ps) };
+    if !hdc.is_invalid() {
+        paint_capture(hwnd, hdc);
+    }
+    unsafe {
+        let _ = EndPaint(hwnd, &raw const ps);
+    }
+}
+
 /// Window procedure for the hotkey capture control class.
 ///
 /// # Safety
@@ -656,127 +669,129 @@ pub(super) unsafe extern "system" fn capture_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    // SAFETY: Windows is the caller, so `hwnd` is a live window of this
-    // class and `wparam`/`lparam` carry whatever `msg` documents them to.
-    // Matching on `msg` first is what makes that reading correct, and it is
-    // the guarantee the per-message handlers below are written against —
-    // they take a bare `LPARAM` and cannot re-establish it themselves.
-    unsafe {
-        match msg {
-            WM_CREATE => {
-                // SAFETY: the box is deliberately leaked into `GWLP_USERDATA`,
-                // which becomes its only owner for the window's lifetime. The
-                // `WM_NCDESTROY` arm below is the single place that reclaims
-                // it, and Windows delivers that message exactly once and last
-                // for a window, so the pointer is neither freed twice nor used
-                // after being freed.
-                let ptr = Box::into_raw(Box::new(CaptureState::default()));
-                let _ =
-                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr.expose_provenance().cast_signed());
-                LRESULT(0)
-            }
-            WM_NCDESTROY => {
-                let ptr = capture_state_ptr(hwnd);
-                if !ptr.is_null() {
-                    // SAFETY: reclaims the box leaked in the `WM_CREATE` arm
-                    // above — the pointer came from `Box::into_raw` of a
-                    // `CaptureState` and nothing else frees it. `WM_NCDESTROY`
-                    // arrives exactly once, and the slot is zeroed immediately
-                    // after, so a later read cannot see a dangling pointer.
-                    drop(Box::from_raw(ptr));
-                    let _ = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    guard::contain(
+        // SAFETY: Windows is the caller, so `hwnd` is a live window of this
+        // class and `wparam`/`lparam` carry whatever `msg` documents them to.
+        // Matching on `msg` first is what makes that reading correct, and it is
+        // the guarantee the per-message handlers below are written against —
+        // they take a bare `LPARAM` and cannot re-establish it themselves.
+        || unsafe {
+            match msg {
+                WM_CREATE => {
+                    // SAFETY: the box is deliberately leaked into `GWLP_USERDATA`,
+                    // which becomes its only owner for the window's lifetime. The
+                    // `WM_NCDESTROY` arm below is the single place that reclaims
+                    // it, and Windows delivers that message exactly once and last
+                    // for a window, so the pointer is neither freed twice nor used
+                    // after being freed. (A window abandoned after a contained
+                    // panic never runs that arm, and its box stays leaked.)
+                    let ptr = Box::into_raw(Box::new(CaptureState::default()));
+                    let _ = SetWindowLongPtrW(
+                        hwnd,
+                        GWLP_USERDATA,
+                        ptr.expose_provenance().cast_signed(),
+                    );
+                    LRESULT(0)
                 }
-                DefWindowProcW(hwnd, msg, wparam, lparam)
-            }
-            WM_ERASEBKGND => {
-                if handle_capture_erasebkgnd(hwnd, wparam) {
-                    LRESULT(1)
-                } else {
+                WM_NCDESTROY => {
+                    let ptr = capture_state_ptr(hwnd);
+                    if !ptr.is_null() {
+                        // SAFETY: reclaims the box leaked in the `WM_CREATE` arm
+                        // above — the pointer came from `Box::into_raw` of a
+                        // `CaptureState` and nothing else frees it. `WM_NCDESTROY`
+                        // arrives exactly once, and the slot is zeroed immediately
+                        // after, so a later read cannot see a dangling pointer.
+                        drop(Box::from_raw(ptr));
+                        let _ = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                    }
                     DefWindowProcW(hwnd, msg, wparam, lparam)
                 }
-            }
-            WM_NCPAINT => {
-                if handle_capture_ncpaint(hwnd) {
+                WM_ERASEBKGND => {
+                    if handle_capture_erasebkgnd(hwnd, wparam) {
+                        LRESULT(1)
+                    } else {
+                        DefWindowProcW(hwnd, msg, wparam, lparam)
+                    }
+                }
+                WM_NCPAINT => {
+                    if handle_capture_ncpaint(hwnd) {
+                        LRESULT(0)
+                    } else {
+                        DefWindowProcW(hwnd, msg, wparam, lparam)
+                    }
+                }
+                WM_PAINT => {
+                    handle_capture_paint(hwnd);
                     LRESULT(0)
-                } else {
-                    DefWindowProcW(hwnd, msg, wparam, lparam)
                 }
-            }
-            WM_PAINT => {
-                let mut ps = PAINTSTRUCT::default();
-                let hdc = BeginPaint(hwnd, &raw mut ps);
-                if !hdc.is_invalid() {
-                    paint_capture(hwnd, hdc);
+                WM_GETDLGCODE => {
+                    LRESULT(isize::try_from(handle_capture_getdlgcode(hwnd, lparam)).unwrap_or(0))
                 }
-                let _ = EndPaint(hwnd, &raw const ps);
-                LRESULT(0)
-            }
-            WM_GETDLGCODE => {
-                LRESULT(isize::try_from(handle_capture_getdlgcode(hwnd, lparam)).unwrap_or(0))
-            }
-            WM_LBUTTONDOWN => {
-                if !capture_state(hwnd).capturing {
-                    start_capture(hwnd);
-                }
-                LRESULT(0)
-            }
-            WM_KEYDOWN | WM_SYSKEYDOWN => {
-                let vk = vk_from_wparam(wparam);
-                if capture_state(hwnd).capturing {
-                    handle_capture_keydown(hwnd, vk);
+                WM_LBUTTONDOWN => {
+                    if !capture_state(hwnd).capturing {
+                        start_capture(hwnd);
+                    }
                     LRESULT(0)
-                } else if matches!(vk, VK_SPACE | VK_RETURN) {
-                    start_capture(hwnd);
-                    LRESULT(0)
-                } else {
-                    DefWindowProcW(hwnd, msg, wparam, lparam)
                 }
-            }
-            // Swallowed only while capturing. `IsDialogMessageW` still
-            // translates a keydown it passed through into these follow-up
-            // messages, so leaving them to `DefWindowProcW` mid-capture is
-            // not just untidy but actively wrong: a `WM_SYSCHAR` beeps on a
-            // non-mnemonic, and `WM_SYSKEYUP` on `VK_MENU` is what raises
-            // `SC_KEYMENU` — releasing Alt mid-capture would otherwise pop
-            // the window's system menu, steal focus, and thereby fire
-            // `WM_KILLFOCUS`, silently canceling the capture the user was
-            // still in the middle of. While idle these fall through to
-            // `DefWindowProcW` exactly as before.
-            WM_KEYUP | WM_SYSKEYUP => {
-                if capture_state(hwnd).capturing {
-                    handle_capture_keyup(hwnd, vk_from_wparam(wparam));
-                    LRESULT(0)
-                } else {
-                    DefWindowProcW(hwnd, msg, wparam, lparam)
+                WM_KEYDOWN | WM_SYSKEYDOWN => {
+                    let vk = vk_from_wparam(wparam);
+                    if capture_state(hwnd).capturing {
+                        handle_capture_keydown(hwnd, vk);
+                        LRESULT(0)
+                    } else if matches!(vk, VK_SPACE | VK_RETURN) {
+                        start_capture(hwnd);
+                        LRESULT(0)
+                    } else {
+                        DefWindowProcW(hwnd, msg, wparam, lparam)
+                    }
                 }
-            }
-            WM_CHAR | WM_SYSCHAR => {
-                if capture_state(hwnd).capturing {
-                    LRESULT(0)
-                } else {
-                    DefWindowProcW(hwnd, msg, wparam, lparam)
+                // Swallowed only while capturing. `IsDialogMessageW` still
+                // translates a keydown it passed through into these follow-up
+                // messages, so leaving them to `DefWindowProcW` mid-capture is
+                // not just untidy but actively wrong: a `WM_SYSCHAR` beeps on a
+                // non-mnemonic, and `WM_SYSKEYUP` on `VK_MENU` is what raises
+                // `SC_KEYMENU` — releasing Alt mid-capture would otherwise pop
+                // the window's system menu, steal focus, and thereby fire
+                // `WM_KILLFOCUS`, silently canceling the capture the user was
+                // still in the middle of. While idle these fall through to
+                // `DefWindowProcW` exactly as before.
+                WM_KEYUP | WM_SYSKEYUP => {
+                    if capture_state(hwnd).capturing {
+                        handle_capture_keyup(hwnd, vk_from_wparam(wparam));
+                        LRESULT(0)
+                    } else {
+                        DefWindowProcW(hwnd, msg, wparam, lparam)
+                    }
                 }
-            }
-            WM_KILLFOCUS => {
-                if capture_state(hwnd).capturing {
-                    cancel_capture(hwnd);
-                } else {
+                WM_CHAR | WM_SYSCHAR => {
+                    if capture_state(hwnd).capturing {
+                        LRESULT(0)
+                    } else {
+                        DefWindowProcW(hwnd, msg, wparam, lparam)
+                    }
+                }
+                WM_KILLFOCUS => {
+                    if capture_state(hwnd).capturing {
+                        cancel_capture(hwnd);
+                    } else {
+                        invalidate(hwnd);
+                    }
+                    LRESULT(0)
+                }
+                WM_SETFOCUS => {
                     invalidate(hwnd);
+                    LRESULT(0)
                 }
-                LRESULT(0)
+                WM_SETTEXT => {
+                    let result = DefWindowProcW(hwnd, msg, wparam, lparam);
+                    invalidate(hwnd);
+                    result
+                }
+                _ => DefWindowProcW(hwnd, msg, wparam, lparam),
             }
-            WM_SETFOCUS => {
-                invalidate(hwnd);
-                LRESULT(0)
-            }
-            WM_SETTEXT => {
-                let result = DefWindowProcW(hwnd, msg, wparam, lparam);
-                invalidate(hwnd);
-                result
-            }
-            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-        }
-    }
+        },
+        || unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    )
 }
 
 #[cfg(test)]

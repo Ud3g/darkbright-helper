@@ -134,6 +134,7 @@ src/
         │   ├── mod.rs    # Directory module gate
         │   ├── capture.rs # Hotkey-capture control
         │   ├── dark.rs   # Dark-mode painting
+        │   ├── guard.rs  # Panic containment for the thread's callbacks (§12)
         │   ├── layout.rs # Declarative CONTROLS/RANGE_SPECS tables, DPI scaling
         │   └── window.rs # Window creation, wiring, SettingsSinkImpl
         ├── single_instance.rs # Per-session named-mutex single-instance guard
@@ -304,7 +305,9 @@ worker reports a refused respawn as `RespawnOutcome::BackoffExceeded`, the same 
 state a worker that died repeatedly produces, and only its *initial* spawn is fatal. Two
 subsystems have extra cleanup: the settings thread must release its `OPENING` slot **and**
 send `SettingsClosed`, or the window stays unopenable and the controller's `settings_open`
-latches true for the rest of the run.
+latches true for the rest of the run. One value owns both duties (`SlotClaim` in
+`settings/window.rs`) and performs them when it is dropped, so a failed spawn takes the same
+way out as a closed window or a panicking thread.
 
 **A failed `send` is logged at the level its message deserves.** `error!` when the message
 carries user intent or state the receiver must reconcile — a brightness adjustment, a DDC
@@ -1342,6 +1345,24 @@ and flushed the file log by the time the abort happens. The callback bodies are
 kept deliberately thin (mostly channel forwarding) to keep this panic surface
 minimal.
 
+**The one exception: the settings thread.** Its five callbacks — the window
+procedure, the hotkey-capture control's, and the three dark-mode subclass
+procedures — are not thin: the whole settings window runs inside them. They
+catch a panic instead (`settings/guard.rs`), and the window closes while the
+app keeps running. Neither argument for aborting applies there. The thread
+owns no brightness or overlay state, so nothing can be left stuck on screen,
+and all of its state goes away with the window; an abort, on the other hand,
+would take hotkeys, OSD and overlays down over a window that is optional and
+rarely open. After the first caught panic every callback on that thread
+answers with the default procedure and the window is not used again: the
+message loop ends, the thread frees what the window owned, and `SettingsClosed`
+reaches the controller as on any other close — hotkeys an open capture field
+had suspended resume, a pending save is flushed, and Settings can be opened
+again from the tray. A panic outside a callback, during window creation, simply
+unwinds the thread, with the same report to the controller. Both rest on
+`panic = "unwind"` (see
+[Release profile: size over speed](#release-profile-size-over-speed)).
+
 ### 13. System Tray
 
 The application runs as a background process with a system tray icon for user interaction.
@@ -1833,8 +1854,8 @@ exists focuses it instead of spawning a duplicate.
 Control edits in the dialog post `BrightnessMessage::SettingChanged(SettingChange)`
 into the existing MPSC channel — the same path the tray uses — one enum
 variant per setting, values pre-parsed (opacity as the UI's integer percent,
-converted to the config's `0.1–1.0` float in core). The window posts
-`SettingsClosed` on destruction so the controller can flush a pending save,
+converted to the config's `0.1–1.0` float in core). The settings thread posts
+`SettingsClosed` once its window is gone so the controller can flush a pending save,
 and `OpenConfigFile` for its "Open config file" footer link (handled like
 `TrayOpenLogFolder`, a shell side effect outside the controller).
 
@@ -2061,8 +2082,8 @@ in the config.
 committed (no `EN_KILLFOCUS` yet) still survives Close or Esc without an
 explicit commit step: `DestroyWindow` moves focus off the focused edit before
 tearing the window down, so that edit's `EN_KILLFOCUS` — and the commit it
-triggers — is processed before `WM_DESTROY` clears the window state and posts
-`SettingsClosed`. Verified on hardware, but it is a dependency on Windows'
+triggers — is processed before `WM_DESTROY` clears the window state, and so
+before `SettingsClosed`. Verified on hardware, but it is a dependency on Windows'
 message ordering; should a future build ever deliver `WM_DESTROY` first, the
 Close handler would need an explicit commit before posting `WM_CLOSE`.
 
@@ -2124,7 +2145,9 @@ module: `mod.rs` (module wiring, `pub use` re-exports), `layout.rs`
 `thread::Builder`, per the naming rule under Thread Conventions — control
 wiring, the message loop, `SettingsSinkImpl`), `capture.rs` (the hotkey-capture control,
 its own subclassed window class), `dark.rs` (all dark-mode painting: custom
-draw, subclassing, the `WM_CTLCOLOR*` colour table). Two supporting pieces
+draw, subclassing, the `WM_CTLCOLOR*` colour table), `guard.rs` (the panic
+guard every callback on the thread runs under — see "Panic policy" under
+Worker Supervision & State Watchdog). Two supporting pieces
 live outside the directory, alongside the platform module's other
 single-file seams: `platform/windows/autostart.rs` and
 `platform/windows/config_store.rs` (`WindowsConfigStore`, the `ConfigStore`
@@ -2393,8 +2416,9 @@ What the spans cover, so the numbers are not read for more than they are:
   (805,888 B measured), but the panic policy under
   [Worker Supervision & State Watchdog](#12-worker-supervision--state-watchdog)
   depends on a panicking worker thread unwinding: that is how its death is
-  noticed and the thread respawned. With `abort`, any panic anywhere would end
-  the process.
+  noticed and the thread respawned. The settings thread's panic guard depends
+  on it too — `catch_unwind` has nothing to catch otherwise. With `abort`, any
+  panic anywhere would end the process.
 - `strip` is not set. An MSVC release executable carries no symbol table to
   strip — the debug information lives in the `.pdb` beside it — and setting it
   saved 512 bytes.
@@ -2607,6 +2631,15 @@ The controller's own logic (every `SettingChanged` variant, debounced save timin
 - Autostart registry entry appears/disappears
 - Logging restart hint
 - Both footer links: open the window fresh from the tray menu and click one link once — the first click must open its target. Close the window and repeat for the other link (a click on either link gives the pair keyboard focus, which would hide a swallowed first click on the other). Then, by keyboard: Tab from the control above lands on "Open config file" and a second Tab on "Open log folder"; Shift+Tab goes back from the second link to the first, and Shift+Tab from "Restore defaults" lands on the first link, not the second. Exactly one link shows a focus rectangle while the keyboard is on the pair — the first one too, and never both — and Enter opens the link that has it, also right after a mouse click moved it to the other one
+
+#### Settings Window Panic Test
+1. In a throwaway build, make a settings handler panic: add `panic!("deliberate");` as the first statement of `handle_capture_keydown` in `settings/capture.rs`. Start it with `RUST_LOG=debug`
+2. Open Settings from the tray, click the "Brightness up" hotkey field so that it shows the capture prompt (the hotkeys are suspended from here on), and press a letter key
+3. **Expected**: the settings window closes at once and the app keeps running — the tray icon stays. The log shows "Thread panicked" with `payload=deliberate`, `thread=settings` and a location in `capture.rs`, then "Closing the settings window: one of its handlers panicked" and "Settings window message loop ended"
+4. Press the brightness hotkeys, taking a monitor below 0% and back up
+5. **Expected**: the hotkeys work again, although the capture never ended on its own; the OSD appears, the overlay dims and lifts
+6. Open Settings from the tray again
+7. **Expected**: a new window opens and works normally until the panic is provoked again
 
 #### Language Switching Test
 
