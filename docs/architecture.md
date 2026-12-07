@@ -134,7 +134,7 @@ src/
         │   ├── mod.rs    # Directory module gate
         │   ├── capture.rs # Hotkey-capture control
         │   ├── dark.rs   # Dark-mode painting
-        │   ├── guard.rs  # Panic containment for the thread's callbacks (§12)
+        │   ├── guard.rs  # Panic containment for the thread's callbacks ("Panic policy")
         │   ├── layout.rs # Declarative CONTROLS/RANGE_SPECS tables, DPI scaling
         │   └── window.rs # Window creation, wiring, SettingsSinkImpl
         ├── single_instance.rs # Per-session named-mutex single-instance guard
@@ -1354,8 +1354,11 @@ owns no brightness or overlay state, so nothing can be left stuck on screen,
 and all of its state goes away with the window; an abort, on the other hand,
 would take hotkeys, OSD and overlays down over a window that is optional and
 rarely open. After the first caught panic every callback on that thread
-answers with the default procedure and the window is not used again: the
-message loop ends, the thread frees what the window owned, and `SettingsClosed`
+answers with the default procedure and the window is not used again — only a
+handler that was already on the stack, with the panic in a callback nested
+under it, still runs to its end. The guard posts a quit message, so the
+message loop ends (and a message box or title-bar drag the panic struck under
+ends first), the thread frees what the window owned, and `SettingsClosed`
 reaches the controller as on any other close — hotkeys an open capture field
 had suspended resume, a pending save is flushed, and Settings can be opened
 again from the tray. A panic outside a callback, during window creation, simply

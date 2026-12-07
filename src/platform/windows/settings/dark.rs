@@ -147,7 +147,7 @@ impl Palette {
         }
     }
 
-    /// Frees all four objects. Must be called exactly once, from
+    /// Frees all four objects. Called at most once, and only from
     /// `release_window_state` — the same single-owner convention as the window's
     /// two fonts.
     pub(super) fn destroy(&self) {

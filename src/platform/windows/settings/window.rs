@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CB_SETCURSEL, CBN_SELCHANGE, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DC_HASDEFID, DM_GETDEFID,
     DefWindowProcW, DestroyWindow, DispatchMessageW, EN_KILLFOCUS, GetDlgItem, GetMessageW,
     GetNextDlgTabItem, GetWindowTextLengthW, GetWindowTextW, HICON, HMENU, HWND_TOPMOST, ICON_BIG,
-    ICON_SMALL, IDC_ARROW, IDOK, IsChild, IsDialogMessageW, LoadCursorW, MB_ICONERROR,
+    ICON_SMALL, IDC_ARROW, IDOK, IsChild, IsDialogMessageW, IsWindow, LoadCursorW, MB_ICONERROR,
     MB_ICONWARNING, MB_OK, MB_OKCANCEL, MSG, MessageBoxW, PM_REMOVE, PeekMessageW, PostMessageW,
     PostQuitMessage, RegisterClassExW, SM_CXICON, SM_CXSMICON, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPos, SetWindowTextW,
@@ -1772,8 +1772,8 @@ fn ctlcolor_reply(
 }
 
 /// Empties [`WINDOW_STATE`] and frees the fonts and brushes the window owns.
-/// The window must still exist but be on its way out: the class background
-/// is reset through it, and nothing may paint with these handles afterwards.
+/// The window must be on its way out: nothing may paint with these handles
+/// afterwards.
 ///
 /// This and [`create_settings_window`]'s initial population are the only
 /// two `WINDOW_STATE.borrow_mut()` call sites in this module — see
@@ -1800,8 +1800,13 @@ fn release_window_state() {
             // at — GCLP_HBRBACKGROUND is class-wide state that survives
             // this window, so a later window of the same class must never
             // find it pointed at a handle this call is about to delete.
-            dark::set_class_background(state.hwnd, false, &state.palette);
-            state.palette.destroy();
+            // That takes a live window. Without one — a panic struck while
+            // the window was already being destroyed — the brushes are left
+            // allocated rather than freed under the class.
+            if unsafe { IsWindow(Some(state.hwnd)) }.as_bool() {
+                dark::set_class_background(state.hwnd, false, &state.palette);
+                state.palette.destroy();
+            }
         }
     });
 }
@@ -2177,6 +2182,9 @@ fn abandon_window(hwnd: HWND, claim: &SlotClaim) {
     // Before `DestroyWindow` as well: the class background can only be put
     // back through a live window.
     release_window_state();
+    // SAFETY: this thread created `hwnd`, and only the creating thread may
+    // destroy a window. If a close was already under way when the panic
+    // struck, the handle is stale by now and the call fails without harm.
     unsafe {
         let _ = DestroyWindow(hwnd);
     }
@@ -2240,9 +2248,9 @@ const OPENING: isize = -1;
 struct SlotClaim {
     tx: Sender<BrightnessMessage>,
     slot: Arc<AtomicIsize>,
-    /// What this claim last wrote to the slot; `0` once released, so a claim
-    /// taken after that is never cleared by this one.
-    held: Cell<isize>,
+    /// Set by the first [`Self::release`], so a claim taken after it is never
+    /// cleared by this one.
+    released: Cell<bool>,
 }
 
 impl SlotClaim {
@@ -2256,22 +2264,20 @@ impl SlotClaim {
         Ok(Self {
             tx: tx.clone(),
             slot: Arc::clone(slot),
-            held: Cell::new(OPENING),
+            released: Cell::new(false),
         })
     }
 
     /// Replaces [`OPENING`] with the created window, which the sink can post
     /// to from here on.
     fn publish(&self, hwnd: HWND) {
-        let value = hwnd_to_isize(hwnd);
-        self.held.set(value);
-        self.slot.store(value, Ordering::SeqCst);
+        self.slot.store(hwnd_to_isize(hwnd), Ordering::SeqCst);
     }
 
     /// Frees the slot and reports the window closed; a second call does
     /// nothing.
     fn release(&self) {
-        if self.held.replace(0) == 0 {
+        if self.released.replace(true) {
             return;
         }
         self.slot.store(0, Ordering::SeqCst);
@@ -2528,40 +2534,6 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_module_takes_a_mutable_refcell_borrow_in_exactly_two_places() {
-        // The whole module, not this file alone: its callbacks re-enter one
-        // another, so a mutable borrow anywhere can meet a live shared one.
-        const SOURCES: [&str; 8] = [
-            include_str!("capture.rs"),
-            include_str!("dark.rs"),
-            include_str!("guard.rs"),
-            include_str!("layout.rs"),
-            include_str!("measure.rs"),
-            include_str!("mod.rs"),
-            include_str!("plan.rs"),
-            include_str!("window.rs"),
-        ];
-
-        let sites: usize = SOURCES
-            .iter()
-            .flat_map(|source| {
-                source
-                    .lines()
-                    .take_while(|line| line.trim_end() != "mod tests {")
-            })
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .map(|line| line.matches(".borrow_mut()").count())
-            .sum();
-
-        assert_eq!(
-            sites, 2,
-            "a third `borrow_mut()` panics the first time a callback further up \
-             the stack still holds a shared borrow; read `with_window_state` \
-             before raising this number"
-        );
-    }
-
-    #[test]
     fn a_claim_released_early_does_not_report_or_free_again_when_dropped() {
         let slot = Slot::empty();
         let claim = slot.claim().expect("an empty slot can be claimed");
@@ -2573,6 +2545,57 @@ mod tests {
 
         assert_eq!(slot.value(), OPENING);
         assert_eq!(slot.closed_reports(), 1);
+    }
+
+    /// How often `needle` occurs in the settings module's shipped code:
+    /// every file's lines up to its test module, comments left out. The whole
+    /// module, not this file alone, because its callbacks re-enter one
+    /// another.
+    fn occurrences_in_shipped_settings_code(needle: &str) -> usize {
+        const SOURCES: [&str; 8] = [
+            include_str!("capture.rs"),
+            include_str!("dark.rs"),
+            include_str!("guard.rs"),
+            include_str!("layout.rs"),
+            include_str!("measure.rs"),
+            include_str!("mod.rs"),
+            include_str!("plan.rs"),
+            include_str!("window.rs"),
+        ];
+        SOURCES
+            .iter()
+            .flat_map(|source| {
+                source
+                    .lines()
+                    .take_while(|line| line.trim_end() != "mod tests {")
+            })
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| line.matches(needle).count())
+            .sum()
+    }
+
+    #[test]
+    fn the_settings_module_takes_a_mutable_refcell_borrow_in_exactly_two_places() {
+        assert_eq!(
+            occurrences_in_shipped_settings_code(".borrow_mut()"),
+            2,
+            "a third `borrow_mut()` panics the first time a callback further up \
+             the stack still holds a shared borrow; read `with_window_state` \
+             before raising this number"
+        );
+    }
+
+    #[test]
+    fn the_window_state_is_reached_directly_in_exactly_three_places() {
+        // What the `borrow_mut()` count cannot see: `take`, `replace` or a
+        // `try_borrow_mut` on the cell borrow it mutably as well.
+        assert_eq!(
+            occurrences_in_shipped_settings_code("WINDOW_STATE.with("),
+            3,
+            "everything but `with_window_state`, `release_window_state` and the \
+             initial population goes through `with_window_state`; read its doc \
+             comment before adding a fourth direct use"
+        );
     }
 
     fn dpi_change(dpi: u32, left: i32) -> DpiChange {
