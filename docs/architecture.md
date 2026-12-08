@@ -132,10 +132,13 @@ src/
         ├── power.rs      # Power event listener (sleep/resume)
         ├── settings/     # Settings window, on its own thread (§14)
         │   ├── mod.rs    # Directory module gate
+        │   ├── apply.rs  # Puts a layout plan onto the live controls and frame
         │   ├── capture.rs # Hotkey-capture control
         │   ├── dark.rs   # Dark-mode painting
         │   ├── guard.rs  # Panic containment for the thread's callbacks ("Panic policy")
-        │   ├── layout.rs # Declarative CONTROLS/RANGE_SPECS tables, DPI scaling
+        │   ├── layout.rs # Declarative CONTROLS/RANGE_SPECS tables, dialog font, DPI scaling
+        │   ├── measure.rs # TextMeasure port and its GDI implementation
+        │   ├── plan.rs   # Layout planner: table + measurements → rectangles; the CI layout gate
         │   └── window.rs # Window creation, wiring, SettingsSinkImpl
         ├── single_instance.rs # Per-session named-mutex single-instance guard
         ├── theme.rs      # Dark-mode opt-in (tray menu, settings window); Windows build number
@@ -2143,14 +2146,20 @@ than being centred off it.
 
 **Module placement.** `src/platform/windows/settings/` is a directory
 module: `mod.rs` (module wiring, `pub use` re-exports), `layout.rs`
-(declarative control table + DPI geometry, no window logic), `window.rs`
+(declarative control table, the dialog font + DPI geometry, no window logic),
+`measure.rs` (the `TextMeasure` port and its GDI implementation — the only
+code that touches a device context), `plan.rs` (the planner that turns table
+plus measurements into rectangles, and the layout gate), `apply.rs` (puts a
+plan onto the live controls and resizes the frame), `window.rs`
 (window creation and the per-open named `settings` thread — a
 `thread::Builder`, per the naming rule under Thread Conventions — control
 wiring, the message loop, `SettingsSinkImpl`), `capture.rs` (the hotkey-capture control,
 its own subclassed window class), `dark.rs` (all dark-mode painting: custom
 draw, subclassing, the `WM_CTLCOLOR*` colour table), `guard.rs` (the panic
 guard every callback on the thread runs under — see "Panic policy" under
-Worker Supervision & State Watchdog). Two supporting pieces
+Worker Supervision & State Watchdog). `layout.rs`, `measure.rs` and `plan.rs`
+import one another in that order only and never the window code; the module
+header in `mod.rs` states the rule. Two supporting pieces
 live outside the directory, alongside the platform module's other
 single-file seams: `platform/windows/autostart.rs` and
 `platform/windows/config_store.rs` (`WindowsConfigStore`, the `ConfigStore`

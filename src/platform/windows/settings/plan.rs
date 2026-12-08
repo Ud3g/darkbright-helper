@@ -13,62 +13,11 @@
 
 use crate::core::i18n::{Lang, strings};
 
-use super::dark::CHECKBOX_TEXT_GAP;
 use super::layout::{
-    BASE_WINDOW_HEIGHT, BASE_WINDOW_WIDTH, CONTROLS, ControlSpec, ID_VERSION, is_section_header,
-    scale_dimension, wraps,
+    Anchor, BASE_WINDOW_HEIGHT, BASE_WINDOW_WIDTH, CAPTURE_TEXT_INSET, CHECKBOX_TEXT_GAP, CONTROLS,
+    Col, ControlSpec, ID_VERSION, is_section_header, scale_dimension, wraps,
 };
 use super::measure::TextMeasure;
-
-/// Which of the window's two label columns a row belongs to. The table has
-/// always had two — the hotkey rows put their control at x=170, the spinner
-/// and log rows at x=250 — and they are measured independently so a
-/// translation moves only the one it actually outgrows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Col {
-    A,
-    B,
-}
-
-/// How a control responds when a translation makes surrounding text wider.
-///
-/// The variants together reproduce the authored table exactly for English at
-/// 96 DPI; each one describes what the row does when text around it grows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Anchor {
-    /// A row caption: width is the column's, which is the widest measured
-    /// caption in it.
-    Label(Col),
-    /// A checkbox that occupies the label column: as `Label`, plus the
-    /// indicator and the gap its caption does not get to use.
-    Checkbox(Col),
-    /// The log row's checkbox, which shares its column with the level label
-    /// beside it: it takes only the width its own caption needs, not the
-    /// column's. The whole run it starts accumulates into column B, which is
-    /// why the variant carries no [`Col`].
-    CheckboxRun,
-    /// The log row's level label, right-aligned against the control column.
-    /// Its authored width is a floor, which is what keeps the English row
-    /// where it has always been.
-    InlineLabel,
-    /// A control in the given column: `x` is the column's computed edge, `w`
-    /// as authored.
-    Control(Col),
-    /// As `Control`, but running to the window's right margin.
-    ControlStretch(Col),
-    /// A control that follows another in the same row — a spinner's buttons,
-    /// a unit suffix — keeping its authored offset from the column edge.
-    AfterControl(Col),
-    /// Keeps the authored right margin as the window widens: headers,
-    /// separators, wrapping hints, full-width checkboxes and the footer link
-    /// row.
-    Stretch,
-    /// One of the two footer buttons, in a chain right-aligned against the
-    /// window's margin.
-    FooterButton,
-    /// The version line, which takes whatever the footer buttons leave.
-    FooterFill,
-}
 
 /// One control's final rectangle, in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -401,7 +350,6 @@ fn control_run(col: Col, dpi: u32) -> i32 {
 /// on the fields themselves.
 fn capture_text_requirement(lang: Lang, dpi: u32, m: &mut impl TextMeasure) -> i32 {
     use super::super::hotkey::display_texts_with_every_modifier;
-    use super::capture::CAPTURE_TEXT_INSET;
 
     let widest = display_texts_with_every_modifier(strings(lang))
         .map(|text| m.text_width(&text, false))
@@ -784,7 +732,6 @@ mod tests {
 
     #[test]
     fn a_capture_field_widens_the_window_to_hold_its_widest_hotkey_text() {
-        use super::super::capture::CAPTURE_TEXT_INSET;
         // At 10 px a character the widest English hotkey text is far wider
         // than the field's authored 218 px.
         let mut m = FakeMeasure {
@@ -1034,8 +981,7 @@ mod tests {
     /// Drawable width of a control's slot: what the painter actually has for
     /// text, after the chrome that class puts around it.
     fn drawable(spec: &ControlSpec, placed: &Placed, dpi: u32, m: &mut impl TextMeasure) -> i32 {
-        use super::super::capture::CAPTURE_TEXT_INSET;
-        use super::super::dark::COMBO_TEXT_INSET;
+        use super::super::layout::COMBO_TEXT_INSET;
         match spec.class {
             "COMBOBOX" => placed.w - m.combo_arrow() - 2 * scale_dimension(COMBO_TEXT_INSET, dpi),
             "HOTKEY_CAPTURE" => placed.w - 2 * scale_dimension(CAPTURE_TEXT_INSET, dpi),

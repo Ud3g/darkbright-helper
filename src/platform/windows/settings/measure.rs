@@ -25,7 +25,7 @@ use windows::core::w;
 use crate::core::i18n::Lang;
 
 use super::super::font::ui_face;
-use super::window::build_font;
+use super::layout::build_font;
 
 /// Checkbox indicator width to assume when the theme cannot answer, matching
 /// what the dark-mode painter already falls back to.
