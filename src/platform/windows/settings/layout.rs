@@ -1,9 +1,10 @@
 //! Declarative layout data and geometry for the settings window: control
 //! ids and styles, the [`CONTROLS`] table, the dialog font, DPI scaling, and
-//! window placement. Pure data plus arithmetic — no window handles are
-//! created or mutated here beyond range-configuring controls that `window`
-//! already created; see `apply` for positioning them and `window` for control
-//! creation, wiring and the message loop.
+//! window placement. Data plus arithmetic: the one handle created here is
+//! the dialog font, and the only controls touched are the spinners and combos
+//! `window` already created, to configure their ranges and heights. See
+//! `apply` for positioning controls and `window` for creating and wiring
+//! them.
 //!
 //! Imports nothing from the other settings files; the settings module's doc
 //! comment says why.
@@ -286,9 +287,6 @@ pub(super) struct ControlSpec {
 /// Base window client size at 96 DPI (100% scaling); see [`scale_dimension`].
 pub(super) const BASE_WINDOW_WIDTH: i32 = 400;
 pub(super) const BASE_WINDOW_HEIGHT: i32 = 654;
-
-// The painters' text insets, declared with the table because the planner
-// budgets the same pixels.
 
 /// Horizontal gap, in device pixels, between the checkbox glyph and its
 /// label text — matches the spacing a themed checkbox's own default paint

@@ -2157,11 +2157,9 @@ wiring, the message loop, `SettingsSinkImpl`), `capture.rs` (the hotkey-capture 
 its own subclassed window class), `dark.rs` (all dark-mode painting: custom
 draw, subclassing, the `WM_CTLCOLOR*` colour table), `guard.rs` (the panic
 guard every callback on the thread runs under — see "Panic policy" under
-Worker Supervision & State Watchdog). Imports run one way through the first
-three: `layout.rs` names no sibling file, `measure.rs` only `layout.rs`,
-`plan.rs` only those two — outside their test modules, where the layout gate
-reaches for the real combo entries. That keeps the planner readable and its
-gate changeable without the window code. Two supporting pieces
+Worker Supervision & State Watchdog). `layout.rs`, `measure.rs` and `plan.rs`
+import one another in that order only and never the window code; the module
+header in `mod.rs` states the rule. Two supporting pieces
 live outside the directory, alongside the platform module's other
 single-file seams: `platform/windows/autostart.rs` and
 `platform/windows/config_store.rs` (`WindowsConfigStore`, the `ConfigStore`
