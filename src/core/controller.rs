@@ -1107,8 +1107,8 @@ where
     }
 
     /// Builds the waiting hardware report from the last recorded pass and
-    /// puts it in the outbox. See `docs/architecture.md` §13, "Hardware
-    /// Report", for why one pass and not current state.
+    /// puts it in the outbox. See "Hardware Report" in `docs/architecture.md`
+    /// for why one pass and not current state.
     fn fulfil_report(&mut self) {
         self.report_waiting = false;
         let nothing: &[MonitorId] = &[];

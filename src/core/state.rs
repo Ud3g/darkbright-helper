@@ -176,7 +176,7 @@ pub(crate) fn generate_display_names(ids: &[MonitorId]) -> HashMap<MonitorId, St
     // The `#N` suffix must not depend on the caller's iteration order (the
     // only caller passes HashMap keys), and the tray's live row refresh
     // compares display-name vectors between polls — see the implementation
-    // notes under docs/architecture.md §13, "Usage Rows". Keep this sort and
+    // notes under "Usage Rows" in docs/architecture.md. Keep this sort and
     // the one ordering the menu rows stable together.
     let mut ordered: Vec<&MonitorId> = ids.iter().collect();
     ordered.sort_by(|a, b| {

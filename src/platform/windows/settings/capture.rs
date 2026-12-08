@@ -75,8 +75,8 @@ use super::window::{
 //       shows an inline message on ID_HK_ERROR, no post)
 // Closing the window is the safety net under every path above: the settings
 // thread always sends `SettingsClosed` on its way out, and the controller ends
-// capture on it unconditionally (docs/architecture.md §14, "Capture
-// suspension protocol").
+// capture on it unconditionally ("Capture suspension protocol" in
+// docs/architecture.md).
 
 /// Per-control capture state, stored in `GWLP_USERDATA`. `Copy` so every
 /// reader/writer below takes a snapshot or writes one field at a time
@@ -323,10 +323,10 @@ enum CaptureOutcome {
 
 /// The accept/reject predicate for a captured `(modifiers, vk)` pair against
 /// `other_binding` (the *other* hotkey field's current string). Pure and
-/// composed entirely from Task 7's already-tested `hotkey_string`/
-/// `bindings_conflict`: `hotkey_string` returning `None` is exactly
-/// "`key_name(vk)` is `None`" (it calls `key_name` internally), so no
-/// separate check is needed for that rule.
+/// composed entirely from the hotkey module's own, separately tested
+/// `hotkey_string`/`bindings_conflict`: `hotkey_string` returning `None` is
+/// exactly "`key_name(vk)` is `None`" (it calls `key_name` internally), so
+/// no separate check is needed for that rule.
 #[must_use]
 fn evaluate_candidate(
     modifiers: HOT_KEY_MODIFIERS,
@@ -795,7 +795,7 @@ mod tests {
 
     // ── Hotkey Capture Control (pure logic) ─────────────────────────────
     // Win32-free: no window, no live keyboard. `evaluate_candidate` calls
-    // straight into Task 7's already-tested `hotkey_string`/
+    // straight into the hotkey module's `hotkey_string`/
     // `bindings_conflict`, so these tests exercise the actual accept/reject
     // rules end to end, not a re-implementation of them.
 

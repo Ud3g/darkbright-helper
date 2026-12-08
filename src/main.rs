@@ -618,7 +618,8 @@ fn main() {
         };
 
     // Everything startup learned before the file sink existed, now that it
-    // does (see the "Startup ordering" note in docs/architecture.md §8).
+    // does (see "Startup ordering" under "Logging Strategy" in
+    // docs/architecture.md).
     if let Some(e) = &guard_failure {
         log::error!(error:% = e; "Single-instance check failed; continuing without guard");
     }
@@ -653,6 +654,10 @@ fn main() {
         Ok(osd) => osd,
         Err(e) => {
             log::error!(error:% = e; "Failed to create OSD window");
+            show_error_message_box(
+                &format!("darkbright-helper - {}", s.msgbox_title_startup_error),
+                &format!("{}\n\n{e}", s.msgbox_startup_failed_lead),
+            );
             return;
         }
     };
