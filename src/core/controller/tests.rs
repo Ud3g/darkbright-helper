@@ -1916,9 +1916,9 @@ fn hotkey_rebind_result_with_no_pending_op_is_ignored() {
 
 #[test]
 fn hotkey_rebind_result_for_a_different_op_than_pending_is_ignored() {
-    // A Suspend is in flight; an ack claiming to be for a Rebind must not
-    // be consumed as if it resolved the Suspend — the protocol shouldn't
-    // depend on the hotkey thread never mislabeling an ack.
+    // A Suspend is in flight; the ack of a Rebind must not be consumed as if
+    // it resolved the Suspend. Such an ack belongs to an operation a newer
+    // post superseded, which happens in ordinary use.
     let base = Instant::now();
     let mut c = test_controller(base);
 

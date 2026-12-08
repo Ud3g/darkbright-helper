@@ -369,11 +369,12 @@ fn redraw_all(hwnd: HWND) {
 /// `WM_NCPAINT` to each control directly is what actually runs its paint
 /// code.
 ///
-/// `wParam` 1 is the conventional stand-in for "the entire frame is invalid";
-/// Microsoft's `WM_NCPAINT` page describes only a region handle. That is exactly what a dark control hand-paints, and in light mode the
-/// same value is forwarded on to the default frame painter, which restores
-/// the plain `WS_BORDER` look — so this call is correct in both themes and
-/// needs no theme check of its own.
+/// `wParam` 1 is the stand-in for "the entire frame is invalid". That is
+/// exactly what a dark control hand-paints, and in light mode the same value
+/// is forwarded on to the default frame painter, which restores the plain
+/// `WS_BORDER` look — so this call is correct in both themes and needs no
+/// theme check of its own. The value is not documented: Microsoft's
+/// `WM_NCPAINT` page describes `wParam` only as a region handle.
 ///
 /// The capture fields do not strictly need this (their first real
 /// `WM_NCPAINT` already runs after `WINDOW_STATE` holds live state, since
@@ -791,10 +792,11 @@ unsafe extern "system" fn edit_border_subclass_proc(
 /// numeric edits' `WM_NCPAINT` subclass below and the hotkey capture
 /// control's own `WM_NCPAINT` handling (`capture.rs`) — both classes carry
 /// plain `WS_BORDER`, which `DefWindowProcW`/`DefSubclassProc` paints in
-/// `COLOR_WINDOWFRAME` (measured as 100, 100, 100 in both themes, not the
-/// palette's [`DARK_BORDER`]), and neither is themed (see the module doc
-/// comment for why the edits are not; the capture control has no
-/// visual-style association to begin with, being a custom window class).
+/// `COLOR_WINDOWFRAME` (measured as 100, 100, 100 with the dark app theme
+/// active, not the palette's [`DARK_BORDER`]), and neither is themed (see
+/// the module doc comment for why the edits are not; the capture control
+/// has no visual-style association to begin with, being a custom window
+/// class).
 pub(super) fn paint_edit_border(hwnd: HWND) {
     let mut wrect = RECT::default();
     if unsafe { GetWindowRect(hwnd, &raw mut wrect) }.is_err() {

@@ -15,9 +15,8 @@
 //!   that is already gone does, there and then, rather than surfacing later
 //!   as a dropped message;
 //! - [`drain_pending_payload_messages`], for a message it removed from the
-//!   queue, which is therefore never delivered. After an orderly close this
-//!   one is depth on top of the other two; after a callback panic the
-//!   teardown relies on it.
+//!   queue, which is therefore never delivered. Its doc says when that
+//!   happens.
 //!
 //! No payload is freed twice. One can be leaked, after a callback panicked:
 //! the guard then answers every message with the default procedure, so a
@@ -327,7 +326,7 @@ pub(super) unsafe fn delivered_status_text(lparam: LPARAM) -> String {
 /// `DispatchMessageW` cycling *before* `WM_QUIT` can ever surface. A post
 /// attempted after the window is already gone fails at `PostMessageW`
 /// itself and is reclaimed immediately in [`SettingsSinkImpl::post_boxed`],
-/// not here. On that path the walk exists as depth against the
+/// not here. After an orderly close the walk exists as depth against that
 /// queue-ordering guarantee, not because it is known to run against a live
 /// message.
 fn drain_pending_payload_messages(hwnd: HWND) {

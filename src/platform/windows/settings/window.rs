@@ -651,14 +651,15 @@ thread_local! {
 /// for reaching [`WINDOW_STATE`] from a control-wiring handler.
 ///
 /// `RefCell::borrow` (used here) allows any number of live shared borrows
-/// at once, so a Win32 call inside `f` that re-enters this module's
+/// at once, so a Win32 call inside `f` that re-enters the settings module's
 /// callbacks is safe exactly because that re-entry only ever takes another
-/// shared `borrow()` in turn. The module exercises three: `SetWindowTextW`
+/// shared `borrow()` in turn. Such calls are ordinary here: `SetWindowTextW`
 /// on an edit synchronously fires `EN_CHANGE` (unwired, so the reentrant
-/// `WM_COMMAND` does nothing further), and both rebuilding the fonts and
-/// redrawing for a theme change repaint controls synchronously. What is *not* safe is a `borrow_mut()` taken while any borrow
-/// — including one further up the very call stack a re-entrant path is
-/// on — is still live: that panics immediately. [`release_window_state`] and
+/// `WM_COMMAND` does nothing further), and rebuilding the fonts or
+/// redrawing for a theme change repaints controls synchronously, among
+/// others. What is *not* safe is a `borrow_mut()` taken while any borrow —
+/// including one further up the very call stack a re-entrant path is on —
+/// is still live: that panics immediately. [`release_window_state`] and
 /// [`create_settings_window`]'s initial population are the only two places
 /// in this module that take one, and each is safe for its own reason (see
 /// their doc comments) — a third `borrow_mut` anywhere in this module's
@@ -668,14 +669,15 @@ thread_local! {
 /// the app, which is no reason to add one lightly: a test pins the count at
 /// two.
 ///
-/// `MessageBoxW`/`DestroyWindow` are still always called with no borrow
-/// held (see `confirm_restore_defaults`, `show_owned_error_message_box`) —
-/// not because a shared borrow across them would panic today, but because
-/// they pump the *entire* message queue rather than firing one synchronous
+/// `DestroyWindow` has to be called with no borrow held: it sends
+/// `WM_DESTROY` synchronously, which ends in [`release_window_state`]'s
+/// `borrow_mut()`. `MessageBoxW` is always called with none either (see
+/// `confirm_restore_defaults`, `show_owned_error_message_box`) — not
+/// because a shared borrow across it would panic by itself, but because it
+/// pumps the *entire* message queue rather than firing one synchronous
 /// notification, which is a much larger reentrant surface to keep
 /// reasoning about; callers should keep doing that for anything beyond a
-/// single synchronous control notification, even though it isn't the
-/// invariant that actually has to hold.
+/// single synchronous control notification.
 pub(super) fn with_window_state(f: impl FnOnce(&WindowState)) {
     WINDOW_STATE.with(|s| {
         if let Some(state) = s.borrow().as_ref() {
@@ -1630,9 +1632,8 @@ fn ctlcolor_reply(
 /// live: `WM_DESTROY` is sent synchronously by `DestroyWindow`, which the
 /// `WM_CLOSE` handling calls with no `borrow()` of its own and never nested
 /// under one from further up the stack, and `sink::abandon_window` runs
-/// after the message loop has ended
-/// (`create_settings_window`'s is safe for a different reason — see that
-/// function's doc comment).
+/// after the message loop has ended (`create_settings_window`'s is safe for
+/// a different reason — see that function's doc comment).
 pub(super) fn release_window_state() {
     WINDOW_STATE.with(|s| {
         if let Some(state) = s.borrow_mut().take() {
@@ -1850,7 +1851,7 @@ thread_local! {
 /// Its `WINDOW_STATE.with(|s| *s.borrow_mut() = Some(state))` below is one
 /// of the two `borrow_mut()` call sites in this module (see
 /// [`with_window_state`]'s doc comment) — safe because no borrow is live
-/// when it runs. `WINDOW_STATE` is reachable all through creation and holds
+/// when it runs. `WINDOW_STATE` is reachable throughout creation and holds
 /// `None`: a callback that creation triggers borrows it only for the length
 /// of its own `with_window_state` call, and this function is not called from
 /// inside one.

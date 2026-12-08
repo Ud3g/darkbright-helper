@@ -627,8 +627,8 @@ fn handle_capture_erasebkgnd(hwnd: HWND, wparam: WPARAM) -> bool {
 /// (`true`), or left it to the caller's `DefWindowProcW` fallback
 /// (`false`). This class carries plain `WS_BORDER`, same as the five
 /// numeric edits; `DefWindowProcW`'s own frame paints in
-/// `COLOR_WINDOWFRAME` (a system colour that ignores the app theme, measured
-/// as 100, 100, 100) rather than the palette's border colour, so dark mode
+/// `COLOR_WINDOWFRAME` rather than the palette's border colour
+/// ([`dark::paint_edit_border`] has the measured value), so dark mode
 /// hand-paints it the same way the edits' own `WM_NCPAINT` subclass does.
 fn handle_capture_ncpaint(hwnd: HWND) -> bool {
     let mut dark = false;

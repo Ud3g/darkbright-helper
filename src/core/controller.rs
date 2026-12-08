@@ -714,24 +714,27 @@ where
     /// hotkey thread's most recent posted operation.
     ///
     /// An ack that arrives with nothing pending, or whose `op` does not match
-    /// the operation actually pending, is stale. With nothing pending, the
-    /// watchdog's ack deadline has already passed and either reverted the
-    /// config (a failed rebind) or simply moved on (suspend/resume), so the
-    /// thread's actual registration state is no longer knowable from here.
-    /// Adopting a late success as
-    /// ground truth would leave `config` on the old binding while the thread
-    /// believes it registered the new one, silently diverged with no warning
-    /// left to say so; a late failure would show a second, different error
-    /// for an operation already resolved. Either way the honest move is to
-    /// change nothing and let the dialog's own next rebind (which re-posts
-    /// both bindings) resolve any divergence deterministically.
+    /// the operation actually pending, is stale and changes nothing.
     ///
-    /// A non-matching `op` is the ack of an operation that a newer post has
-    /// superseded, and it arrives in ordinary use: every post overwrites the
-    /// pending slot, so after a capture's suspend and the rebind that follows
-    /// it, the suspend's ack finds the rebind pending. The `op` check is the
-    /// primary guard that keeps such an ack from resolving the newer
-    /// operation.
+    /// Nothing pending means the operation was resolved before this ack
+    /// arrived, as when the watchdog's ack deadline passed and either
+    /// reverted the config (a failed rebind) or simply moved on
+    /// (suspend/resume); the thread's actual registration state is then no
+    /// longer knowable from here. Adopting a late success as ground truth
+    /// would leave `config` on the old binding while the thread believes it
+    /// registered the new one, silently diverged with no warning left to say
+    /// so; a late failure would show a second, different error for an
+    /// operation already resolved. Either way the honest move is to change
+    /// nothing and let the dialog's own next rebind (which re-posts both
+    /// bindings) resolve any divergence deterministically.
+    ///
+    /// A non-matching `op` is the ack of an operation that a newer post of
+    /// another kind has superseded, and it arrives in ordinary use: every
+    /// post overwrites the pending slot, so when focus moves from one capture
+    /// field to the other, the resume's ack finds the suspend that followed
+    /// it pending. The `op` check is the primary guard that keeps such an ack
+    /// from resolving the newer operation; it cannot tell two posts of the
+    /// same kind apart.
     ///
     /// A successful rebind is otherwise a recovery signal: it clears
     /// `hotkeys_degraded` even if an earlier attempt had set it, because a
@@ -1279,10 +1282,10 @@ where
     ///
     /// Returns an error if the target monitor cannot be resolved or is
     /// unknown, or if the OSD update fails when the adjustment changes
-    /// nothing. A failed overlay update is reverted and reported as handled.
-    /// An OSD failure after the optimistic update is logged and skipped
-    /// instead of propagated, so the dispatched DDC set never dangles without
-    /// a command in flight.
+    /// nothing. A failed overlay update or DDC send is reverted and reported
+    /// as handled, not returned. An OSD failure after the optimistic update
+    /// is logged and skipped instead of propagated, so the dispatched DDC set
+    /// never dangles without a command in flight.
     fn handle_adjust(
         &mut self,
         monitor_id: Option<MonitorId>,

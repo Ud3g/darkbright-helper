@@ -19,8 +19,9 @@ use super::get_last_error_code;
 ///
 /// The `Local\` prefix scopes the object to the current logon session, so each
 /// user (and each RDP session) may run its own instance. The name is a stable
-/// contract for anything outside the process that asks whether an instance is
-/// running; nothing in this crate does, the autostart feature included.
+/// contract ("Single-Instance Guard" in `docs/architecture.md`): a renamed
+/// guard would not see an older version that is still running. The autostart
+/// feature does not use it.
 const MUTEX_NAME: PCWSTR = w!("Local\\darkbright-helper-single-instance");
 
 /// RAII guard holding the single-instance mutex *handle* for the process
