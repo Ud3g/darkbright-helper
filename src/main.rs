@@ -437,7 +437,7 @@ fn spawn_power_listener(tx: mpsc::Sender<BrightnessMessage>) {
 /// Spawns the system tray icon thread.
 ///
 /// The thread hands its status handle back through `status_tx`, so the main
-/// thread can push degraded-state icon and tooltip updates, and runs until
+/// thread can push degraded-state icon and tooltip updates. It runs until
 /// `main` takes the icon down through `TrayStatusHandle::shutdown`.
 fn spawn_tray_thread(
     tx: mpsc::Sender<BrightnessMessage>,

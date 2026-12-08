@@ -31,12 +31,13 @@ impl BrightnessAdjustment {
     }
 }
 
-/// Calculates the new brightness state after applying `delta` (negative =
-/// dimmer, positive = brighter) to two percentages.
+/// Calculates the new hardware brightness and overlay opacity, both
+/// percentages, after applying `delta` (negative = dimmer, positive =
+/// brighter).
 ///
-/// Dimming lowers hardware brightness to 0 % first and only then raises the
-/// overlay opacity; brightening lowers the overlay opacity to 0 % first and
-/// only then raises hardware brightness. A step that crosses 0 % spills its
+/// Dimming lowers hardware brightness to 0% first and only then raises the
+/// overlay opacity; brightening lowers the overlay opacity to 0% first and
+/// only then raises hardware brightness. A step that crosses 0% spills its
 /// remainder onto the other side, and both sides saturate at 100.
 #[must_use]
 pub fn calculate_adjustment(

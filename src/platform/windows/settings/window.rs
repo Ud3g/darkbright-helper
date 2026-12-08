@@ -651,9 +651,10 @@ thread_local! {
 /// So the module takes a mutable borrow in exactly two places,
 /// [`release_window_state`] and [`create_settings_window`]'s initial
 /// population, each safe for the reason its own doc gives, and a test pins
-/// the count at two. A third needs the same scrutiny: its panic would be
-/// contained (see [`guard`](super::guard)) and cost the window rather than
-/// the app, which is no reason to add one lightly.
+/// the count at two. A third needs the same scrutiny, or it panics the first
+/// time it runs under a live borrow. That panic would be contained (see
+/// [`guard`](super::guard)) and cost the window rather than the app, which
+/// is no reason to add one lightly.
 ///
 /// `DestroyWindow` has to be called with no borrow held: it sends
 /// `WM_DESTROY` synchronously, which ends in [`release_window_state`]'s
@@ -661,8 +662,8 @@ thread_local! {
 /// `confirm_restore_defaults`, `show_owned_error_message_box`). A shared
 /// borrow across it would not panic by itself, but it pumps the *entire*
 /// message queue rather than firing one synchronous notification, a much
-/// larger reentrant surface to reason about. Hold a borrow across nothing
-/// beyond a single synchronous control notification.
+/// larger reentrant surface to reason about. A borrow should span a single
+/// synchronous control notification at most.
 pub(super) fn with_window_state(f: impl FnOnce(&WindowState)) {
     WINDOW_STATE.with(|s| {
         if let Some(state) = s.borrow().as_ref() {
@@ -920,9 +921,9 @@ fn handle_refresh_message(snapshot: &SettingsSnapshot) {
 }
 
 /// Relabels the whole window in the language `wparam` names. Every caption
-/// having changed, the window then re-measures and resizes to fit — keeping
-/// its position, since the user may have dragged it and a caption change is
-/// no reason to move it.
+/// changes, so the window then re-measures and resizes to fit — keeping its
+/// position, since the user may have dragged it and a caption change is no
+/// reason to move it.
 fn handle_language_message(hwnd: HWND, wparam: WPARAM) {
     let Some(lang) = Lang::from_index(wparam.0) else {
         log::warn!(index = wparam.0; "Ignoring settings language update with an unknown index");
@@ -948,6 +949,7 @@ fn handle_language_message(hwnd: HWND, wparam: WPARAM) {
             let _ = SetWindowTextW(hwnd, PCWSTR(title.as_ptr()));
         }
 
+        // Under the guard, so the re-fill is never taken for a selection.
         SUPPRESS_NOTIFICATIONS.with(|guard| guard.set(true));
         for (id, entries) in [
             (ID_LOG_LEVEL, log_level_combo_entries(s)),
@@ -1419,10 +1421,10 @@ fn confirm_restore_defaults(hwnd: HWND) -> bool {
 
 /// Blocking OK message box with an error icon, owned by `hwnd`. The
 /// owner-less `show_error_message_box` in `platform/windows/mod.rs` would
-/// not do: a box without an owner can end up behind this topmost window and
-/// does not disable it, leaving room to click the same control again and
-/// stack a second box on top. No focus save and restore, for
-/// [`confirm_restore_defaults`]'s reason.
+/// not do: a box without an owner sits in the normal window band, where it
+/// can end up behind this topmost window, and does not disable it, leaving
+/// room to click the same control again and stack a second box on top.
+/// Focus needs no save and restore here, as in [`confirm_restore_defaults`].
 fn show_owned_error_message_box(hwnd: HWND, title: &str, message: &str) {
     let message_wide = wide(message);
     let title_wide = wide(title);
@@ -1798,9 +1800,8 @@ thread_local! {
 /// Storing the state is one of the module's two mutable borrows;
 /// [`with_window_state`] has the rule. No borrow is live when it runs:
 /// `WINDOW_STATE` is reachable throughout creation and holds `None`, a
-/// callback that creation triggers borrows it only for the length of its
-/// own `with_window_state` call, and this function is not called from
-/// inside one.
+/// callback that creation triggers borrows it only for the length of its own
+/// `with_window_state` call, and nothing calls this function from inside one.
 ///
 /// # Errors
 ///

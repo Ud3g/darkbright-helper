@@ -152,8 +152,8 @@ impl Drop for SlotClaim {
 /// created, otherwise the real `HWND`. It crosses the thread boundary as an
 /// `AtomicIsize` rather than a raw `HWND` because `HWND` is a pointer type
 /// and not `Send`/`Sync` — the same seam shape `TrayStatusHandle` uses for
-/// the tray window's handle. [`OPENING`] and [`SlotClaim`] say how the slot
-/// is claimed.
+/// the tray window's handle. The docs of `OPENING` and `SlotClaim` say how
+/// the slot is claimed.
 pub struct SettingsSinkImpl {
     tx: Sender<BrightnessMessage>,
     hwnd: Arc<AtomicIsize>,

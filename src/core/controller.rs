@@ -978,9 +978,9 @@ where
     ///
     /// Read brightness values are authoritative ground truth for every monitor
     /// regardless of generation: a hardware value is true no matter which
-    /// refresh produced it. Clearing an overlay and pruning follow "Overlay
-    /// Reconcile on External Change" and "Ghost Pruning" in
-    /// `docs/architecture.md`.
+    /// refresh produced it. Clearing an overlay and pruning follow, in
+    /// `docs/architecture.md`, "Overlay Reconcile on External Change" and
+    /// "Ghost Pruning".
     // The caller destructures an owned `enumerated: Vec<MonitorId>` straight out
     // of the refresh-result message; taking it by value here avoids an extra
     // borrow indirection even though this function only ever reads it.

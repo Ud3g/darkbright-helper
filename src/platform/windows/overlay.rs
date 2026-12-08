@@ -94,8 +94,7 @@ pub(crate) fn ensure_overlay_class_registered() -> Result<PCWSTR> {
     Ok(OVERLAY_CLASS_NAME)
 }
 
-/// Creates a new overlay window, hidden and without a size until it is
-/// positioned.
+/// Creates a new overlay window, hidden and sizeless until positioned.
 ///
 /// # Errors
 ///
@@ -294,8 +293,8 @@ impl OverlayManager {
     }
 
     /// Updates the overlay for a specific monitor to `opacity` percent,
-    /// covering `hmonitor`. Opacity 0 hides the window, and creates none for
-    /// a monitor that has no overlay yet.
+    /// covering `hmonitor`. Opacity 0 hides the window, and creates no window
+    /// for a monitor that has none yet.
     ///
     /// # Errors
     ///

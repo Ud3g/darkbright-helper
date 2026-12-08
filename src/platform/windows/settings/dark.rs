@@ -245,10 +245,10 @@ fn apply_window_theme(hwnd: HWND, dark: bool) {
 /// [`ctlcolor_edit`] take effect at all; light mode's two null names are the
 /// documented reset to the class default theme.
 ///
-/// The border stays only partly solved, on purpose: the edit direct-paints
-/// its own frame over the hand-painted one on every focus transition and at
-/// first show, with no message a subclass could intercept first. The 1px
-/// colour delta that leaves was judged imperceptible and accepted; read
+/// The border stays only partly solved, an accepted limitation: the edit
+/// direct-paints its own frame over the hand-painted one on every focus
+/// transition and at first show, with no message a subclass could intercept
+/// first. The remaining 1px colour delta was judged imperceptible; read
 /// "Dark mode." in `docs/architecture.md` before chasing it again.
 fn apply_edit_theme(hwnd: HWND, dark: bool) {
     let (sub_app, sub_id) = if dark {
@@ -573,9 +573,9 @@ fn brush_lresult(brush: HBRUSH) -> LRESULT {
 // Checkbox Labels (NM_CUSTOMDRAW)
 // ─────────────────────────────────────────────────────────────────────────────
 // A themed BUTTON-class control paints its own text and ignores
-// WM_CTLCOLORSTATIC's colour, so the five checkboxes are painted entirely by
-// hand at CDDS_PREPAINT and answer CDRF_SKIPDEFAULT. "Dark mode." in
-// docs/architecture.md has the measured contrast behind that.
+// WM_CTLCOLORSTATIC's colour, so in dark mode the five checkboxes are painted
+// entirely by hand at CDDS_PREPAINT and answer CDRF_SKIPDEFAULT. "Dark mode."
+// in docs/architecture.md has the measured contrast behind that.
 
 /// Whether `id` is one of the five checkboxes whose label needs hand-painting.
 #[must_use]

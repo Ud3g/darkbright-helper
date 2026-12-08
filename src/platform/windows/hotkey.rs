@@ -890,8 +890,8 @@ impl std::fmt::Display for ParsedHotkey {
 ///
 /// `thread_id` is published only once registration has succeeded, so
 /// [`HotkeyPortImpl`] never addresses a thread that cannot take a wake yet,
-/// and `ClearOnExit` takes it back when the loop exits; "Worker threads
-/// are never joined." in `docs/architecture.md` has the rest.
+/// and `ClearOnExit` resets it to 0 when the loop exits; "Worker threads are
+/// never joined." in `docs/architecture.md` has the rest.
 // Every non-Copy parameter is owned rather than borrowed on purpose: this
 // is the spawned thread's entry point (see `start_hotkey_thread` in `main.rs`),
 // so the caller hands over the shared cells and the startup values outright
@@ -976,7 +976,9 @@ impl Drop for ClearOnExit<'_> {
 /// means the command was queued and the thread was woken.
 pub struct HotkeyPortImpl {
     /// The hotkey thread's id, or 0 before it is ready / after it exits.
-    /// Shared with [`run_hotkey_thread`], which is the only writer.
+    /// Shared with [`run_hotkey_thread`], which is the only writer. Commands
+    /// are addressed to it because `RegisterHotKey` registrations and their
+    /// `WM_HOTKEY` delivery are tied to the thread that registered them.
     thread_id: Arc<AtomicU32>,
     /// Shared with the hotkey thread's message loop, which is the only
     /// consumer (drains it after waking on `WM_APP_HOTKEY_WAKE`).

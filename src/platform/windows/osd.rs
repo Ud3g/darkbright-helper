@@ -556,13 +556,9 @@ impl OsdWindow {
         Ok(())
     }
 
-    /// Triggers a redraw of the OSD with error state (red progress bar + message).
-    ///
-    /// Resizes to expanded height (with error row) and resets the auto-hide timer.
-    ///
-    /// # Arguments
-    ///
-    /// * `state` - The current monitor brightness state.
+    /// Triggers a redraw of the OSD with error state (red progress bar +
+    /// message), at expanded height (with error row), and resets the
+    /// auto-hide timer.
     ///
     /// # Errors
     ///
