@@ -526,8 +526,9 @@ impl HotkeyManager {
     }
 
     /// Replaces whatever is currently registered with `up`/`down`/`intercept`,
-    /// used for the initial startup registration, every live rebind, and to
-    /// restore the previous bindings after a failed rebind.
+    /// used for the initial startup registration, every live rebind, a resume
+    /// after a suspend, and to restore the previous bindings after a failed
+    /// rebind.
     ///
     /// Always starts from a clean slate (`unregister_all`), so re-applying
     /// the same combination the manager already holds can never collide with
@@ -1240,8 +1241,8 @@ static VK_TO_NAME: LazyLock<Vec<(String, VIRTUAL_KEY)>> = LazyLock::new(|| {
 /// ## Keys
 /// - Arrow keys: `Up`, `Down`, `Left`, `Right`
 /// - Function keys: `F1` - `F12`
-/// - Navigation: `PageUp`, `PageDown`, `Home`, `End`, `Insert`, `Delete`
-/// - Common: `Space`, `Tab`, `Enter`, `Escape`, `Backspace`
+/// - Navigation: `PageUp`, `PageDown`, `Home`, `End`, `Insert`, `Delete` or `Del`
+/// - Common: `Space`, `Tab`, `Enter` or `Return`, `Escape` or `Esc`, `Backspace`
 /// - Symbols: `Plus` (for `+`), `Minus` (for `-`)
 /// - Letters: `A` - `Z`
 /// - Numbers: `0` - `9`
@@ -1259,8 +1260,8 @@ static VK_TO_NAME: LazyLock<Vec<(String, VIRTUAL_KEY)>> = LazyLock::new(|| {
 ///
 /// Returns `BrightnessError::ConfigInvalid` if:
 /// - The string is empty or contains only modifiers.
-/// - An unknown key name is encountered.
-/// - No valid key (only modifiers) is specified.
+/// - An unknown key or modifier name is encountered.
+/// - More than one key is specified.
 pub fn parse_hotkey(s: &str) -> Result<ParsedHotkey> {
     let s = s.trim();
 

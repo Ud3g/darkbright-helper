@@ -1,8 +1,8 @@
 //! Hotkey capture control: a self-contained custom-draw window class
 //! (`"DarkBrightHotkeyCapture"`, registered by `window`) that lets a user
 //! click a hotkey field and press a key combination to rebind it. Owns its
-//! own per-instance state (in `GWLP_USERDATA`, not a thread-local — see
-//! [`CaptureState`]) and wndproc; talks to the settings window only through
+//! own per-instance state (in `GWLP_USERDATA`, not a thread-local — see the
+//! section comment below) and wndproc; talks to the settings window only through
 //! `window`'s [`ID_HK_UP`]/[`ID_HK_DOWN`]/`ID_HK_ERROR` controls and the
 //! shared `WindowState`.
 
@@ -41,11 +41,11 @@ use super::window::{
 // Hotkey Capture Control
 // ─────────────────────────────────────────────────────────────────────────────
 // `ID_HK_UP`/`ID_HK_DOWN` are windows of the `"DarkBrightHotkeyCapture"`
-// class registered above, each with its own copy of the state below (kept
+// class `window` registers, each with its own copy of the state below (kept
 // in the window's `GWLP_USERDATA` slot, not a thread-local, because two
 // instances of this class are alive at once — one thread-local `Option<T>`,
-// the pattern the rest of this module uses for the single settings window,
-// cannot hold two). The window's own text (`SetWindowTextW`/`GetWindowTextW`,
+// the pattern `window` uses for the single settings window, cannot hold
+// two). The window's own text (`SetWindowTextW`/`GetWindowTextW`,
 // which every window answers by default, custom class or not) doubles as
 // the stored "current binding" string: `apply_snapshot`'s existing
 // `set_text(state.hwnd, ID_HK_UP, &snap.hotkey_up)` needs no change to
@@ -627,9 +627,9 @@ fn handle_capture_erasebkgnd(hwnd: HWND, wparam: WPARAM) -> bool {
 /// (`true`), or left it to the caller's `DefWindowProcW` fallback
 /// (`false`). This class carries plain `WS_BORDER`, same as the five
 /// numeric edits; `DefWindowProcW`'s own frame paints in
-/// `COLOR_WINDOWFRAME` (black), invisible against this window's dark
-/// background, so dark mode hand-paints it the same way the edits' own
-/// `WM_NCPAINT` subclass does.
+/// `COLOR_WINDOWFRAME` rather than the palette's border colour
+/// ([`dark::paint_edit_border`] has the measured value), so dark mode
+/// hand-paints it the same way the edits' own `WM_NCPAINT` subclass does.
 fn handle_capture_ncpaint(hwnd: HWND) -> bool {
     let mut dark = false;
     with_window_state(|state| dark = state.dark.get());

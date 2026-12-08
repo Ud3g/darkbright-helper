@@ -134,10 +134,10 @@ fn open_hardware_report(report: &HardwareReport) {
 /// shutdown message instead of letting Windows terminate the process, so the
 /// tray icon and the DDC handles are released.
 ///
-/// Returns `TRUE` only when the shutdown message was actually handed to the
-/// main loop. Every other case — a different control event, or Ctrl+C before
-/// [`SHUTDOWN_SENDER`] has been wired up — returns `FALSE` and lets the
-/// default handler terminate the process.
+/// Returns `TRUE` once [`SHUTDOWN_SENDER`] is wired up, whether or not the
+/// send succeeds. Every other case — a different control event, or Ctrl+C
+/// before the sender is wired up — returns `FALSE` and lets the default
+/// handler terminate the process.
 ///
 /// # Safety
 ///

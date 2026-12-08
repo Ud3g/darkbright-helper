@@ -15,8 +15,8 @@
 //!   that is already gone does, there and then, rather than surfacing later
 //!   as a dropped message;
 //! - [`drain_pending_payload_messages`], for a message it removed from the
-//!   queue, which is therefore never delivered. This one is depth on top of
-//!   the other two, not a path they rely on.
+//!   queue, which is therefore never delivered. Its doc says when that
+//!   happens.
 //!
 //! No payload is freed twice. One can be leaked, after a callback panicked:
 //! the guard then answers every message with the default procedure, so a
@@ -314,18 +314,21 @@ pub(super) unsafe fn delivered_status_text(lparam: LPARAM) -> String {
     unsafe { reclaim(lparam) }
 }
 
-/// Defensive backstop for `WM_APP_SETTINGS_*` payload messages still
-/// carrying a `Box` for `hwnd`, walked after the message loop has ended.
+/// Reclaims the `Box` of every `WM_APP_SETTINGS_*` payload message still
+/// queued for `hwnd`, walked after the message loop has ended.
 ///
-/// In practice this never finds anything to reclaim: `PostQuitMessage`
+/// After a callback panic the teardown relies on it: [`abandon_window`] runs
+/// it before the window is destroyed, with payload messages possibly still
+/// queued. After an orderly close it finds nothing to reclaim: `PostQuitMessage`
 /// only yields `WM_QUIT` once the rest of the thread's queue is otherwise
 /// empty, so every message posted to `hwnd` — payload messages included —
 /// is always retrieved and dispatched by the loop's own `GetMessageW`/
 /// `DispatchMessageW` cycling *before* `WM_QUIT` can ever surface. A post
 /// attempted after the window is already gone fails at `PostMessageW`
 /// itself and is reclaimed immediately in [`SettingsSinkImpl::post_boxed`],
-/// not here. This walk exists as depth against that queue-ordering
-/// guarantee, not because it is known to run against a live message.
+/// not here. After an orderly close the walk exists as depth against that
+/// queue-ordering guarantee, not because it is known to run against a live
+/// message.
 fn drain_pending_payload_messages(hwnd: HWND) {
     let mut msg = MSG::default();
     while unsafe {
