@@ -547,7 +547,7 @@ the clock, which is why the watchdog and refresh timing tests are deterministic.
 
 Twenty of the `platform/windows/` files have tests, and most of them test only pure
 helpers — parsing, formatting, layout arithmetic. What is never tested is a window on screen, a
-real device, or a theme. Six files go further than pure helpers, deliberately, and they are
+real device, or a theme. Seven files go further than pure helpers, deliberately, and they are
 the whole list:
 
 - `power.rs` calls `power_wnd_proc` directly to prove resume events reach the main thread.
@@ -571,6 +571,15 @@ the whole list:
   from the dialog, whether it sends `NM_CLICK` or `NM_RETURN` — and a fake control would
   only repeat the assumptions that turned out wrong. Nothing appears on screen and no input
   is synthesised.
+- `settings/sink.rs` runs the real settings window on a thread of its own and drives it with
+  window messages and a real `SettingsSinkImpl`, because whether Settings can be opened again
+  after a close or a panic is decided by a thread, a message loop and a window handle acting
+  together, which the slot's and the guard's own tests each see only half of. The window is
+  never shown, and it stays disabled so that it refuses the keyboard focus and with it the
+  foreground (`ON_SCREEN` in `settings/window.rs`). Two
+  things exist for these tests alone and are compiled out of every other build: a window
+  message whose handler panics, and a hook run at the end of window creation. The tests share
+  one lock, so the process has one settings window at a time.
 
 Anything else that needs a window, a device, or a theme belongs in the manual checklists in
 `docs/architecture.md`, not in a `#[test]`.
