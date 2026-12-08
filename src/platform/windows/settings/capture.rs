@@ -29,12 +29,12 @@ use crate::core::i18n::{HotkeyStatusKey, Strings, strings};
 use crate::core::state::{BrightnessMessage, SettingChange};
 
 use super::super::hotkey::{bindings_conflict, hotkey_string, parse_hotkey};
+use super::controls::{get_text, set_text, wide, window_text};
 use super::dark;
 use super::guard;
 use super::layout::{CAPTURE_TEXT_INSET, ID_HK_DOWN, ID_HK_ERROR, ID_HK_UP};
 use super::window::{
-    HotkeyStatusTone, get_text, post_change, send_message, set_text, wide, window_strings,
-    window_text, with_window_state,
+    HotkeyStatusTone, post_change, send_message, window_strings, with_window_state,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

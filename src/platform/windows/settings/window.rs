@@ -1,12 +1,12 @@
-//! Settings window creation, control wiring and the message loop. The
+//! Settings window creation, control wiring and the window procedure. The
 //! declarative layout data (control ids, styles, geometry, the dialog font)
 //! lives in [`super::layout`]; the hotkey capture control is
-//! [`super::capture`].
+//! [`super::capture`]; the thread that runs the window and the sink the
+//! controller reaches it through are [`super::sink`].
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::OnceLock;
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, OnceLock};
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -15,33 +15,29 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
-    BST_CHECKED, BST_UNCHECKED, ICC_LINK_CLASS, ICC_STANDARD_CLASSES, ICC_UPDOWN_CLASS,
-    INITCOMMONCONTROLSEX, InitCommonControlsEx, NM_CLICK, NM_CUSTOMDRAW, NM_RETURN, NMCUSTOMDRAW,
-    NMHDR, NMLINK, NMUPDOWN, UDN_DELTAPOS, UPDOWN_CLASS, WC_BUTTON, WC_COMBOBOX, WC_EDIT, WC_LINK,
-    WC_STATIC,
+    ICC_LINK_CLASS, ICC_STANDARD_CLASSES, ICC_UPDOWN_CLASS, INITCOMMONCONTROLSEX,
+    InitCommonControlsEx, NM_CLICK, NM_CUSTOMDRAW, NM_RETURN, NMCUSTOMDRAW, NMHDR, NMLINK,
+    NMUPDOWN, UDN_DELTAPOS, UPDOWN_CLASS, WC_BUTTON, WC_COMBOBOX, WC_EDIT, WC_LINK, WC_STATIC,
 };
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, GetFocus, IsWindowEnabled, SetFocus,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BM_GETCHECK, BM_SETCHECK, BN_CLICKED, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT,
-    CB_SETCURSEL, CBN_SELCHANGE, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DC_HASDEFID, DM_GETDEFID,
-    DefWindowProcW, DestroyWindow, DispatchMessageW, EN_KILLFOCUS, GetDlgItem, GetMessageW,
-    GetNextDlgTabItem, GetWindowTextLengthW, GetWindowTextW, HICON, HMENU, HWND_TOPMOST, ICON_BIG,
-    ICON_SMALL, IDC_ARROW, IDOK, IsChild, IsDialogMessageW, IsWindow, LoadCursorW, MB_ICONERROR,
-    MB_ICONWARNING, MB_OK, MB_OKCANCEL, MSG, MessageBoxW, PM_REMOVE, PeekMessageW, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SM_CXICON, SM_CXSMICON, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPos, SetWindowTextW,
-    ShowWindow, TranslateMessage, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP,
-    WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC,
-    WM_DESTROY, WM_DPICHANGED, WM_NOTIFY, WM_SETFOCUS, WM_SETFONT, WM_SETICON, WM_SETTINGCHANGE,
-    WNDCLASSEXW, WS_CHILD, WS_VISIBLE,
+    BN_CLICKED, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, CBN_SELCHANGE,
+    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DC_HASDEFID, DM_GETDEFID, DefWindowProcW,
+    DestroyWindow, EN_KILLFOCUS, GetDlgItem, GetNextDlgTabItem, HICON, HMENU, HWND_TOPMOST,
+    ICON_BIG, ICON_SMALL, IDC_ARROW, IDOK, IsChild, IsWindow, LoadCursorW, MB_ICONERROR,
+    MB_ICONWARNING, MB_OK, MB_OKCANCEL, MessageBoxW, PostMessageW, PostQuitMessage,
+    RegisterClassExW, SM_CXICON, SM_CXSMICON, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPos, SetWindowTextW, ShowWindow,
+    WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN,
+    WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_NOTIFY,
+    WM_SETFOCUS, WM_SETFONT, WM_SETICON, WM_SETTINGCHANGE, WNDCLASSEXW, WS_CHILD, WS_VISIBLE,
 };
 use windows::core::{Owned, PCWSTR, w};
 
 use crate::core::config::{DEFAULT_REFRESH_INACTIVITY_SECONDS, DEFAULT_REFRESH_PERIODIC_SECONDS};
-use crate::core::controller::SettingsSink;
 use crate::core::i18n::{
     HotkeyStatusKey, Lang, LanguageSetting, Strings, hotkey_status_text, strings,
 };
@@ -54,6 +50,7 @@ use super::super::{
 };
 use super::apply::{apply, relayout};
 use super::capture::capture_wnd_proc;
+use super::controls::{get_text, is_checked, set_checked, set_text, wide};
 use super::dark;
 use super::guard;
 use super::layout::{
@@ -66,40 +63,10 @@ use super::layout::{
 };
 use super::measure::GdiMeasure;
 use super::plan::plan_layout;
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Posted Messages
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Re-populate every control from a fresh `Box<SettingsSnapshot>` carried in
-/// `lparam`. See [`SettingsSinkImpl::post_boxed`] for the ownership contract.
-pub(super) const WM_APP_SETTINGS_REFRESH: u32 = WM_APP + 1;
-/// Bring the window to the foreground; no payload.
-pub(super) const WM_APP_SETTINGS_FOCUS: u32 = WM_APP + 2;
-/// Show a hotkey registration error, a `Box<String>` carried in `lparam`.
-/// See [`SettingsSinkImpl::post_boxed`] for the ownership contract.
-pub(super) const WM_APP_SETTINGS_HK_ERROR: u32 = WM_APP + 3;
-/// Show a non-error hotkey notice, a `Box<String>` carried in `lparam`, same
-/// ownership contract as [`WM_APP_SETTINGS_HK_ERROR`].
-pub(super) const WM_APP_SETTINGS_HK_NOTICE: u32 = WM_APP + 4;
-/// Re-assert `HWND_TOPMOST`; no payload.
-pub(super) const WM_APP_SETTINGS_TOPMOST: u32 = WM_APP + 5;
-/// UI language changed: relabel every control. `wparam` is the language's
-/// index in `Lang::ALL`; no heap payload.
-pub(super) const WM_APP_SETTINGS_LANG: u32 = WM_APP + 6;
-
-// These six must stay one contiguous, ordered range with REFRESH lowest and
-// LANG highest: `drain_pending_payload_messages` reclaims the leaked
-// `Box` payloads by filtering `PeekMessageW` on exactly that span, so a
-// constant added outside it would never be drained and its payload would
-// leak. Adding a seventh message means extending the range here, deliberately.
-const _: () = {
-    assert!(WM_APP_SETTINGS_REFRESH < WM_APP_SETTINGS_FOCUS);
-    assert!(WM_APP_SETTINGS_FOCUS < WM_APP_SETTINGS_HK_ERROR);
-    assert!(WM_APP_SETTINGS_HK_ERROR < WM_APP_SETTINGS_HK_NOTICE);
-    assert!(WM_APP_SETTINGS_HK_NOTICE < WM_APP_SETTINGS_TOPMOST);
-    assert!(WM_APP_SETTINGS_TOPMOST < WM_APP_SETTINGS_LANG);
-    assert!(WM_APP_SETTINGS_LANG - WM_APP_SETTINGS_REFRESH == 5);
+use super::sink::{
+    WM_APP_SETTINGS_FOCUS, WM_APP_SETTINGS_HK_ERROR, WM_APP_SETTINGS_HK_NOTICE,
+    WM_APP_SETTINGS_LANG, WM_APP_SETTINGS_REFRESH, WM_APP_SETTINGS_TOPMOST, delivered_snapshot,
+    delivered_status_text,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -316,12 +283,6 @@ fn combo_selected_index(hwnd: HWND, id: u16) -> Option<usize> {
     usize::try_from(index).ok()
 }
 
-/// UTF-16, NUL-terminated encoding of `s` for a `PCWSTR` argument that only
-/// needs to live for the duration of one FFI call.
-pub(super) fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
 /// Creates every control in [`CONTROLS`] as a child of `hwnd`, at a
 /// placeholder position — the layout plan positions them all afterward — and
 /// applies the matching font. Best-effort per control: a single failed
@@ -429,37 +390,6 @@ fn create_controls(
 // ─────────────────────────────────────────────────────────────────────────────
 // Populating Controls
 // ─────────────────────────────────────────────────────────────────────────────
-
-/// Sets a child control's window text. No-op if `id` was never created.
-pub(super) fn set_text(hwnd: HWND, id: u16, text: &str) {
-    let Ok(child) = (unsafe { GetDlgItem(Some(hwnd), i32::from(id)) }) else {
-        return;
-    };
-    let wide_text = wide(text);
-    unsafe {
-        let _ = SetWindowTextW(child, PCWSTR(wide_text.as_ptr()));
-    }
-}
-
-/// Sets a checkbox's checked state via `BM_SETCHECK`.
-fn set_checked(hwnd: HWND, id: u16, checked: bool) {
-    let Ok(child) = (unsafe { GetDlgItem(Some(hwnd), i32::from(id)) }) else {
-        return;
-    };
-    let state = if checked {
-        BST_CHECKED.0
-    } else {
-        BST_UNCHECKED.0
-    };
-    unsafe {
-        SendMessageW(
-            child,
-            BM_SETCHECK,
-            Some(WPARAM(usize::try_from(state).unwrap_or(0))),
-            None,
-        );
-    }
-}
 
 /// Index of `level` (case-insensitive) into [`LOG_LEVELS`], matching how
 /// `core/config.rs` parses `file_level` via `log::LevelFilter`.
@@ -596,7 +526,7 @@ fn apply_snapshot(state: &WindowState, snap: &SettingsSnapshot) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Window State & Message Loop
+// Window State
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Per-window state, set once creation finishes and cleared on `WM_DESTROY`.
@@ -1006,19 +936,9 @@ impl Drop for DpiChangeGuard {
     }
 }
 
-/// Reclaims ownership of `lparam`'s `Box<SettingsSnapshot>` and applies it.
-/// Other half of the contract documented on [`SettingsSinkImpl::post_boxed`].
-fn handle_refresh_message(lparam: LPARAM) {
-    let ptr: *mut SettingsSnapshot =
-        std::ptr::with_exposed_provenance_mut(lparam.0.cast_unsigned());
-    // SAFETY: `lparam` is the pointer `post_boxed` produced with
-    // `Box::into_raw` for exactly this message id. Exactly one of three
-    // mutually exclusive reclaims runs: this one on delivery, `post_boxed`'s
-    // own on a failed post, or `drain_pending_payload_messages`' — and that
-    // last one only for a message it removed from the queue, which is
-    // therefore never delivered here.
-    let snapshot = unsafe { Box::from_raw(ptr) };
-    with_window_state(|state| apply_snapshot(state, &snapshot));
+/// Applies a snapshot the controller sent.
+fn handle_refresh_message(snapshot: &SettingsSnapshot) {
+    with_window_state(|state| apply_snapshot(state, snapshot));
 }
 
 /// Relabels the whole window in the language `wparam` names: every control
@@ -1103,14 +1023,12 @@ fn handle_language_message(hwnd: HWND, wparam: WPARAM) {
     }
 }
 
-/// Reclaims ownership of `lparam`'s `Box<String>` and shows it on the
-/// hotkey status line. A registration error and a non-error notice share
-/// the single `ID_HK_ERROR` control — it is one inline status line, not
-/// two — so both go through this same function. `tone` is stored before the
-/// text is set, because setting the text repaints the line and the
-/// control-colour handler reads the stored tone to choose red for an error or
-/// the hint grey for a notice. Same reclaim contract as
-/// [`handle_refresh_message`].
+/// Shows `message` on the hotkey status line. A registration error and a
+/// non-error notice share the single `ID_HK_ERROR` control — it is one inline
+/// status line, not two — so both go through this same function. `tone` is
+/// stored before the text is set, because setting the text repaints the line
+/// and the control-colour handler reads the stored tone to choose red for an
+/// error or the hint grey for a notice.
 ///
 /// The controller composes `message` already resolved to text, with no key
 /// travelling alongside it, so whether it can be redrawn after a later
@@ -1120,15 +1038,12 @@ fn handle_language_message(hwnd: HWND, wparam: WPARAM) {
 /// the match is exact whenever the message is one of the fixed ones, and
 /// `None` otherwise (a hotkey-thread error string, or the formatted
 /// restore-also-failed message).
-fn handle_hotkey_message_text(lparam: LPARAM, tone: HotkeyStatusTone) {
-    let ptr: *mut String = std::ptr::with_exposed_provenance_mut(lparam.0.cast_unsigned());
-    // SAFETY: one delivery, one reclaim, as in [`handle_refresh_message`].
-    let message = unsafe { Box::from_raw(ptr) };
+fn handle_hotkey_message_text(message: &str, tone: HotkeyStatusTone) {
     with_window_state(|state| {
-        let key = HotkeyStatusKey::matching(&message, strings(state.lang.get()));
+        let key = HotkeyStatusKey::matching(message, strings(state.lang.get()));
         state.hotkey_status_key.set(key);
         state.hotkey_status_tone.set(tone);
-        set_text(state.hwnd, ID_HK_ERROR, &message);
+        set_text(state.hwnd, ID_HK_ERROR, message);
     });
 }
 
@@ -1283,41 +1198,6 @@ fn remembered_seconds(snapshot_value: u32, default: u32) -> u32 {
 #[must_use]
 fn should_post_numeric(last_posted: Option<u32>, value: u32) -> bool {
     last_posted != Some(value)
-}
-
-/// Reads `id`'s current window text. Empty if the control has no text or
-/// doesn't exist (best-effort, matching the rest of this module).
-pub(super) fn get_text(hwnd: HWND, id: u16) -> String {
-    let Ok(child) = (unsafe { GetDlgItem(Some(hwnd), i32::from(id)) }) else {
-        return String::new();
-    };
-    window_text(child)
-}
-
-/// Reads `hwnd`'s own window text directly — the other half of [`get_text`],
-/// split out because the hotkey capture control (see "Hotkey Capture
-/// Control" below) reads its *own* text from inside its wndproc, where there
-/// is no parent/id pair to resolve through `GetDlgItem`.
-pub(super) fn window_text(hwnd: HWND) -> String {
-    let Ok(len) = usize::try_from(unsafe { GetWindowTextLengthW(hwnd) }) else {
-        return String::new();
-    };
-    if len == 0 {
-        return String::new();
-    }
-    let mut buf = vec![0u16; len + 1];
-    let copied = usize::try_from(unsafe { GetWindowTextW(hwnd, &mut buf) }).unwrap_or(0);
-    String::from_utf16_lossy(&buf[..copied])
-}
-
-/// Reads a checkbox's checked state via `BM_GETCHECK`. `false` if `id`
-/// doesn't exist.
-fn is_checked(hwnd: HWND, id: u16) -> bool {
-    let Ok(child) = (unsafe { GetDlgItem(Some(hwnd), i32::from(id)) }) else {
-        return false;
-    };
-    let result = unsafe { SendMessageW(child, BM_GETCHECK, None, None) };
-    u32::try_from(result.0).unwrap_or(0) == BST_CHECKED.0
 }
 
 /// Enables or disables a child control via `EnableWindow`. No-op if `id`
@@ -1749,10 +1629,10 @@ fn ctlcolor_reply(
 /// live: `WM_DESTROY` only ever arrives via the top-level
 /// `GetMessageW`/`DispatchMessageW` loop, never synchronously nested under a
 /// Win32 call this module makes while a `borrow()` from further up the stack
-/// is still live, and [`abandon_window`] runs after that loop has ended
+/// is still live, and `sink::abandon_window` runs after that loop has ended
 /// (`create_settings_window`'s is safe for a different reason — see that
 /// function's doc comment).
-fn release_window_state() {
+pub(super) fn release_window_state() {
     WINDOW_STATE.with(|s| {
         if let Some(state) = s.borrow_mut().take() {
             // SAFETY: the window owns both fonts and frees each exactly once.
@@ -1781,7 +1661,7 @@ fn release_window_state() {
 /// `WM_DESTROY`, where every exit path (Esc, Enter-to-Close, the Close
 /// button, Alt+F4, the system-menu Close item) converges via `WM_CLOSE` ->
 /// `DestroyWindow`. Ending the message loop is what reports the window
-/// closed: the thread's [`SlotClaim`] is dropped right after it.
+/// closed: the thread's `sink::SlotClaim` is dropped right after it.
 fn handle_destroy() {
     release_window_state();
     unsafe {
@@ -1857,7 +1737,7 @@ unsafe extern "system" fn settings_wnd_proc(
                     LRESULT(0)
                 }
                 WM_APP_SETTINGS_REFRESH => {
-                    handle_refresh_message(lparam);
+                    handle_refresh_message(&delivered_snapshot(lparam));
                     LRESULT(0)
                 }
                 WM_APP_SETTINGS_FOCUS => {
@@ -1865,7 +1745,10 @@ unsafe extern "system" fn settings_wnd_proc(
                     LRESULT(0)
                 }
                 WM_APP_SETTINGS_HK_ERROR | WM_APP_SETTINGS_HK_NOTICE => {
-                    handle_hotkey_message_text(lparam, hotkey_status_tone(msg));
+                    handle_hotkey_message_text(
+                        &delivered_status_text(lparam),
+                        hotkey_status_tone(msg),
+                    );
                     LRESULT(0)
                 }
                 WM_APP_SETTINGS_LANG => {
@@ -1962,7 +1845,7 @@ fn set_window_icons(hwnd: HWND, dpi: u32) -> Option<WindowIcons> {
 /// Returns `BrightnessError::WindowsApi` if class registration, text
 /// measurement, placement, or `CreateWindowExW` fails. A failure here means no window and no thread
 /// state was left behind — nothing to unwind.
-fn create_settings_window(
+pub(super) fn create_settings_window(
     tx: &Sender<BrightnessMessage>,
     snapshot: &SettingsSnapshot,
 ) -> Result<HWND> {
@@ -2086,321 +1969,6 @@ fn create_settings_window(
     Ok(hwnd)
 }
 
-/// Defensive backstop for `WM_APP_SETTINGS_*` payload messages still
-/// carrying a `Box` for `hwnd`, walked after the message loop above has
-/// ended.
-///
-/// In practice this never finds anything to reclaim: `PostQuitMessage`
-/// only yields `WM_QUIT` once the rest of the thread's queue is otherwise
-/// empty, so every message posted to `hwnd` — payload messages included —
-/// is always retrieved and dispatched by the loop's own `GetMessageW`/
-/// `DispatchMessageW` cycling *before* `WM_QUIT` can ever surface. A post
-/// attempted after the window is already gone fails at `PostMessageW`
-/// itself and is reclaimed immediately in [`SettingsSinkImpl::post_boxed`],
-/// not here. This walk exists as depth against that queue-ordering
-/// guarantee, not because it is known to run against a live message.
-fn drain_pending_payload_messages(hwnd: HWND) {
-    let mut msg = MSG::default();
-    while unsafe {
-        PeekMessageW(
-            &raw mut msg,
-            Some(hwnd),
-            WM_APP_SETTINGS_REFRESH,
-            WM_APP_SETTINGS_LANG,
-            PM_REMOVE,
-        )
-    }
-    .as_bool()
-    {
-        match msg.message {
-            // SAFETY (both arms): these messages were removed from the queue
-            // by `PeekMessageW` above, so their wndproc arms will never run
-            // and no other reclaim of these pointers exists. Each `lparam` is
-            // the `Box::into_raw` pointer `post_boxed` produced for that
-            // message id, which is what makes the type of each cast correct.
-            WM_APP_SETTINGS_REFRESH => {
-                let ptr: *mut SettingsSnapshot =
-                    std::ptr::with_exposed_provenance_mut(msg.lParam.0.cast_unsigned());
-                drop(unsafe { Box::from_raw(ptr) });
-            }
-            WM_APP_SETTINGS_HK_ERROR | WM_APP_SETTINGS_HK_NOTICE => {
-                let ptr: *mut String =
-                    std::ptr::with_exposed_provenance_mut(msg.lParam.0.cast_unsigned());
-                drop(unsafe { Box::from_raw(ptr) });
-            }
-            // WM_APP_SETTINGS_FOCUS / _TOPMOST / _LANG carry no payload;
-            // PeekMessageW's range just happens to include them.
-            _ => {}
-        }
-    }
-}
-
-/// Takes down a window after one of its callbacks panicked. Every callback
-/// has answered with the default procedure since then, so `WM_DESTROY` no
-/// longer reaches [`handle_destroy`] and this does that work in its place.
-fn abandon_window(hwnd: HWND, claim: &SlotClaim) {
-    log::error!("Closing the settings window: one of its handlers panicked");
-    // First, so nothing more is posted to a window on its way out — and so
-    // hotkeys an open capture field had suspended come back without waiting.
-    claim.release();
-    // Before `DestroyWindow`, which discards what is still queued for the
-    // window without freeing a payload.
-    drain_pending_payload_messages(hwnd);
-    // Before `DestroyWindow` as well: the class background can only be put
-    // back through a live window.
-    release_window_state();
-    // SAFETY: this thread created `hwnd`, and only the creating thread may
-    // destroy a window. If a close was already under way when the panic
-    // struck, the handle is stale by now and the call fails without harm.
-    unsafe {
-        let _ = DestroyWindow(hwnd);
-    }
-}
-
-/// Runs the settings window on the calling thread: creates it, publishes its
-/// `HWND` through `claim`, then pumps messages until the window closes or a
-/// callback panics. Spawned fresh by [`SettingsSinkImpl::open`] per
-/// activation; the thread ends when this returns or unwinds, and dropping
-/// `claim` then tells the controller.
-fn run_settings_window(claim: &SlotClaim, snapshot: &SettingsSnapshot) {
-    let hwnd = match create_settings_window(&claim.tx, snapshot) {
-        Ok(hwnd) => hwnd,
-        Err(e) => {
-            log::error!(error:% = e; "Failed to create settings window");
-            return;
-        }
-    };
-
-    claim.publish(hwnd);
-    log::debug!("Settings window created");
-
-    let mut msg = MSG::default();
-    // The guard is checked before the first message too: creation runs the
-    // controls' callbacks, and one of those may already have panicked.
-    while !guard::tripped() && unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.0 > 0 {
-        if unsafe { IsDialogMessageW(hwnd, &raw const msg) }.as_bool() {
-            continue;
-        }
-        unsafe {
-            let _ = TranslateMessage(&raw const msg);
-            DispatchMessageW(&raw const msg);
-        }
-    }
-
-    if guard::tripped() {
-        abandon_window(hwnd, claim);
-    } else {
-        drain_pending_payload_messages(hwnd);
-    }
-    log::debug!("Settings window message loop ended");
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Sink
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Sentinel for [`SettingsSinkImpl::hwnd`] while a window is being created:
-/// claimed (via `compare_exchange` from `0`) but not yet a real handle. A
-/// second `open()` landing in that window must neither spawn a competing
-/// thread (there would then be two windows and only one slot) nor try to
-/// focus a window that does not exist yet — it sees this value and no-ops.
-const OPENING: isize = -1;
-
-/// One activation's hold on the sink's handle slot, from the [`OPENING`]
-/// claim until its window is gone. Letting go frees the slot and reports
-/// `SettingsClosed`, and `Drop` does it on every way out the settings thread
-/// has — a spawn that failed, a creation that failed or panicked, a closed
-/// window. Without both, Settings stays unopenable and the controller keeps
-/// believing a window is open.
-struct SlotClaim {
-    tx: Sender<BrightnessMessage>,
-    slot: Arc<AtomicIsize>,
-    /// Set by the first [`Self::release`], so a claim taken after it is never
-    /// cleared by this one.
-    released: Cell<bool>,
-}
-
-impl SlotClaim {
-    /// Claims an empty slot. `Err` carries what the slot holds instead:
-    /// [`OPENING`], or the handle of the window that is already open.
-    fn take(
-        tx: &Sender<BrightnessMessage>,
-        slot: &Arc<AtomicIsize>,
-    ) -> std::result::Result<Self, isize> {
-        slot.compare_exchange(0, OPENING, Ordering::SeqCst, Ordering::SeqCst)?;
-        Ok(Self {
-            tx: tx.clone(),
-            slot: Arc::clone(slot),
-            released: Cell::new(false),
-        })
-    }
-
-    /// Replaces [`OPENING`] with the created window, which the sink can post
-    /// to from here on.
-    fn publish(&self, hwnd: HWND) {
-        self.slot.store(hwnd_to_isize(hwnd), Ordering::SeqCst);
-    }
-
-    /// Frees the slot and reports the window closed; a second call does
-    /// nothing.
-    fn release(&self) {
-        if self.released.replace(true) {
-            return;
-        }
-        self.slot.store(0, Ordering::SeqCst);
-        if let Err(e) = self.tx.send(BrightnessMessage::SettingsClosed) {
-            log::warn!(error:% = e; "Failed to send SettingsClosed (controller channel closed?)");
-        }
-    }
-}
-
-impl Drop for SlotClaim {
-    fn drop(&mut self) {
-        self.release();
-    }
-}
-
-/// [`SettingsSink`] backed by a real Win32 window on its own thread.
-///
-/// `hwnd` is `0` when no window is open, [`OPENING`] while one is being
-/// created, otherwise the real `HWND`. It crosses the thread boundary as an
-/// `AtomicIsize` rather than a raw `HWND` because `HWND` is a pointer type
-/// and not `Send`/`Sync` — the same seam shape `TrayStatusHandle` uses for
-/// the tray window's handle. The slot is claimed ([`SlotClaim`]) in `open()`
-/// *before* spawning, not written after the window finishes
-/// creating: creation is not instant (class registration, 45 child
-/// `CreateWindowExW` calls, two fonts, layout, population), and a second
-/// activation landing inside that window would otherwise see the slot still
-/// at `0` and spawn a duplicate window/thread.
-pub struct SettingsSinkImpl {
-    tx: Sender<BrightnessMessage>,
-    hwnd: Arc<AtomicIsize>,
-}
-
-impl SettingsSinkImpl {
-    /// Creates a sink with no window open yet.
-    #[must_use]
-    pub fn new(tx: Sender<BrightnessMessage>) -> Self {
-        Self {
-            tx,
-            hwnd: Arc::new(AtomicIsize::new(0)),
-        }
-    }
-
-    /// The open window's `HWND`, if one exists and isn't still [`OPENING`].
-    fn target_hwnd(&self) -> Option<HWND> {
-        let raw = self.hwnd.load(Ordering::SeqCst);
-        (raw != 0 && raw != OPENING).then(|| hwnd_from_isize(raw))
-    }
-
-    /// Posts a payload-free message. Fails harmlessly (logged at debug) once
-    /// the window is gone, matching `TrayStatusHandle::notify`.
-    fn post_simple(&self, msg: u32, wparam: WPARAM) {
-        let Some(hwnd) = self.target_hwnd() else {
-            return;
-        };
-        // SAFETY: `hwnd` was reconstituted from the `AtomicIsize` the
-        // settings thread stored, so this posts to another thread's window.
-        // `PostMessageW` is one of the few window APIs documented as callable
-        // from any thread, and it fails cleanly rather than misbehaving if
-        // that window has since been destroyed — which is the whole reason
-        // the handle may cross the boundary as a bare `isize` at all.
-        unsafe {
-            if let Err(e) = PostMessageW(Some(hwnd), msg, wparam, LPARAM(0)) {
-                log::debug!(error:% = e; "Settings window post failed (window gone?)");
-            }
-        }
-    }
-
-    /// Posts a message whose `lparam` hands ownership of a heap value to the
-    /// settings window thread.
-    ///
-    /// `Box::into_raw` here transfers ownership into the posted message; the
-    /// wndproc's matching arm (`handle_refresh_message` /
-    /// `handle_hotkey_message_text`) reclaims it with exactly one
-    /// `Box::from_raw`. If the post itself fails — including a post
-    /// attempted after the window is already gone, which fails right here
-    /// at `PostMessageW` rather than surfacing later as a dropped message —
-    /// the box is reconstituted and dropped right here instead of leaking.
-    /// Between the window being alive when a post is made (reclaimed by the
-    /// wndproc) and a post failing outright once it is not (reclaimed
-    /// above), every `Box` this function hands off is accounted for;
-    /// `drain_pending_payload_messages` is defensive depth on top, not a
-    /// third path this relies on.
-    fn post_boxed<T>(&self, msg: u32, value: T) {
-        let Some(hwnd) = self.target_hwnd() else {
-            return;
-        };
-        let ptr = Box::into_raw(Box::new(value));
-        let lparam = LPARAM(ptr.expose_provenance().cast_signed());
-        // SAFETY: cross-thread `PostMessageW` as in [`Self::post_simple`].
-        // Additionally, ownership of the box travels in `lparam`: on success
-        // the receiving arm's single `Box::from_raw` frees it, and on failure
-        // the branch below does, so the value is freed exactly once either
-        // way. `T` must match what the receiver casts `lparam` back to, which
-        // the per-message-id call sites are responsible for.
-        unsafe {
-            if let Err(e) = PostMessageW(Some(hwnd), msg, WPARAM(0), lparam) {
-                log::debug!(error:% = e; "Settings window post failed (window gone?)");
-                drop(Box::from_raw(ptr));
-            }
-        }
-    }
-}
-
-impl SettingsSink for SettingsSinkImpl {
-    fn open(&mut self, snapshot: &SettingsSnapshot) {
-        match SlotClaim::take(&self.tx, &self.hwnd) {
-            Ok(claim) => {
-                let snapshot = snapshot.clone();
-                let spawned = std::thread::Builder::new()
-                    .name("settings".to_string())
-                    .spawn(move || run_settings_window(&claim, &snapshot));
-                if let Err(e) = spawned {
-                    // Nothing to release here: the closure was dropped with
-                    // the failed spawn, and the claim inside it with it.
-                    log::error!(error:% = e; "Failed to spawn settings window thread");
-                }
-            }
-            Err(OPENING) => {
-                log::debug!(
-                    "Settings window is already being created; ignoring a duplicate activation"
-                );
-            }
-            Err(raw) => {
-                let hwnd = hwnd_from_isize(raw);
-                unsafe {
-                    if let Err(e) =
-                        PostMessageW(Some(hwnd), WM_APP_SETTINGS_FOCUS, WPARAM(0), LPARAM(0))
-                    {
-                        log::debug!(error:% = e; "Focus post failed (settings window gone?)");
-                    }
-                }
-            }
-        }
-    }
-
-    fn refresh(&mut self, snapshot: &SettingsSnapshot) {
-        self.post_boxed(WM_APP_SETTINGS_REFRESH, snapshot.clone());
-    }
-
-    fn hotkey_error(&mut self, message: &str) {
-        self.post_boxed(WM_APP_SETTINGS_HK_ERROR, message.to_string());
-    }
-
-    fn hotkey_notice(&mut self, message: &str) {
-        self.post_boxed(WM_APP_SETTINGS_HK_NOTICE, message.to_string());
-    }
-
-    fn assert_topmost(&mut self) {
-        self.post_simple(WM_APP_SETTINGS_TOPMOST, WPARAM(0));
-    }
-
-    fn set_language(&mut self, lang: Lang) {
-        self.post_simple(WM_APP_SETTINGS_LANG, WPARAM(lang.index()));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::{Receiver, channel};
@@ -2414,119 +1982,29 @@ mod tests {
         GetKeyboardState, SetKeyboardState, VIRTUAL_KEY, VK_RETURN, VK_SHIFT, VK_TAB,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, GWL_STYLE, GetWindowLongPtrW, WM_GETFONT, WM_KEYDOWN,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WS_POPUP, WS_TABSTOP,
+        BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, GWL_STYLE, GetWindowLongPtrW, IsDialogMessageW, MSG,
+        WM_GETFONT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WS_POPUP, WS_TABSTOP,
     };
 
     use super::super::layout::{ID_OSD_OPACITY_UPDOWN, ID_OSD_TIMEOUT_UPDOWN, ID_STEP_UPDOWN};
     use super::*;
-
-    struct Slot {
-        tx: Sender<BrightnessMessage>,
-        messages: Receiver<BrightnessMessage>,
-        value: Arc<AtomicIsize>,
-    }
-
-    impl Slot {
-        fn empty() -> Self {
-            let (tx, messages) = channel();
-            Self {
-                tx,
-                messages,
-                value: Arc::new(AtomicIsize::new(0)),
-            }
-        }
-
-        fn claim(&self) -> std::result::Result<SlotClaim, isize> {
-            SlotClaim::take(&self.tx, &self.value)
-        }
-
-        fn value(&self) -> isize {
-            self.value.load(Ordering::SeqCst)
-        }
-
-        fn closed_reports(&self) -> usize {
-            self.messages
-                .try_iter()
-                .filter(|message| matches!(message, BrightnessMessage::SettingsClosed))
-                .count()
-        }
-    }
-
-    #[test]
-    fn a_claim_marks_the_slot_as_opening_and_refuses_a_second_one() {
-        let slot = Slot::empty();
-        let _claim = slot.claim().expect("an empty slot can be claimed");
-
-        assert_eq!(slot.value(), OPENING);
-        assert_eq!(slot.claim().err(), Some(OPENING));
-        assert_eq!(slot.closed_reports(), 0);
-    }
-
-    #[test]
-    fn a_second_activation_finds_the_window_a_claim_published() {
-        let slot = Slot::empty();
-        let claim = slot.claim().expect("an empty slot can be claimed");
-
-        claim.publish(hwnd_from_isize(0x1234));
-
-        assert_eq!(slot.claim().err(), Some(0x1234));
-    }
-
-    #[test]
-    fn dropping_a_claim_frees_the_slot_and_reports_the_window_closed() {
-        let slot = Slot::empty();
-        let claim = slot.claim().expect("an empty slot can be claimed");
-        claim.publish(hwnd_from_isize(0x1234));
-
-        drop(claim);
-
-        assert_eq!(slot.value(), 0);
-        assert_eq!(slot.closed_reports(), 1);
-    }
-
-    #[test]
-    fn a_panic_unwinding_past_a_claim_frees_the_slot_and_reports_the_window_closed() {
-        let slot = Slot::empty();
-        let claim = slot.claim().expect("an empty slot can be claimed");
-
-        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-            let _claim = claim;
-            panic!("window creation bug");
-        }));
-
-        assert!(unwound.is_err());
-        assert_eq!(slot.value(), 0);
-        assert_eq!(slot.closed_reports(), 1);
-    }
-
-    #[test]
-    fn a_claim_released_early_does_not_report_or_free_again_when_dropped() {
-        let slot = Slot::empty();
-        let claim = slot.claim().expect("an empty slot can be claimed");
-        claim.publish(hwnd_from_isize(0x1234));
-        claim.release();
-        let _newer = slot.claim().expect("a released slot can be claimed again");
-
-        drop(claim);
-
-        assert_eq!(slot.value(), OPENING);
-        assert_eq!(slot.closed_reports(), 1);
-    }
 
     /// How often `needle` occurs in the settings module's shipped code:
     /// every file's lines up to its test module, comments left out. The whole
     /// module, not this file alone, because its callbacks re-enter one
     /// another.
     fn occurrences_in_shipped_settings_code(needle: &str) -> usize {
-        const SOURCES: [&str; 8] = [
+        const SOURCES: [&str; 11] = [
+            include_str!("apply.rs"),
             include_str!("capture.rs"),
+            include_str!("controls.rs"),
             include_str!("dark.rs"),
             include_str!("guard.rs"),
             include_str!("layout.rs"),
             include_str!("measure.rs"),
             include_str!("mod.rs"),
             include_str!("plan.rs"),
+            include_str!("sink.rs"),
             include_str!("window.rs"),
         ];
         SOURCES
@@ -2701,11 +2179,6 @@ mod tests {
                 "한국어",
             ]
         );
-    }
-
-    #[test]
-    fn the_settings_message_range_is_contiguous_through_the_language_message() {
-        assert_eq!(WM_APP_SETTINGS_LANG, WM_APP_SETTINGS_TOPMOST + 1);
     }
 
     #[test]

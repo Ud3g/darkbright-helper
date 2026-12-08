@@ -134,12 +134,14 @@ src/
         │   ├── mod.rs    # Directory module gate
         │   ├── apply.rs  # Puts a layout plan onto the live controls and frame
         │   ├── capture.rs # Hotkey-capture control
+        │   ├── controls.rs # Text and check-state helpers that need no window state
         │   ├── dark.rs   # Dark-mode painting
         │   ├── guard.rs  # Panic containment for the thread's callbacks ("Panic policy")
         │   ├── layout.rs # Declarative CONTROLS/RANGE_SPECS tables, dialog font, DPI scaling
         │   ├── measure.rs # TextMeasure port and its GDI implementation
         │   ├── plan.rs   # Layout planner: table + measurements → rectangles; the CI layout gate
-        │   └── window.rs # Window creation, wiring, SettingsSinkImpl
+        │   ├── sink.rs   # SettingsSinkImpl, the posted messages and their payloads, the settings thread
+        │   └── window.rs # Window creation, wiring, window procedure
         ├── single_instance.rs # Per-session named-mutex single-instance guard
         ├── theme.rs      # Dark-mode opt-in (tray menu, settings window); Windows build number
         └── tray.rs       # System tray icon and menu
@@ -309,7 +311,7 @@ state a worker that died repeatedly produces, and only its *initial* spawn is fa
 subsystems have extra cleanup: the settings thread must release its `OPENING` slot **and**
 send `SettingsClosed`, or the window stays unopenable and the controller's `settings_open`
 latches true for the rest of the run. One value owns both duties (`SlotClaim` in
-`settings/window.rs`) and performs them when it is dropped, so a failed spawn takes the same
+`settings/sink.rs`) and performs them when it is dropped, so a failed spawn takes the same
 way out as a closed window or a panicking thread.
 
 **A failed `send` is logged at the level its message deserves.** `error!` when the message
@@ -391,9 +393,9 @@ is the reason the wake value must be unique across *every* class on that thread,
 within one. Introducing a second thread-addressed message means repeating that check and
 re-checking every class hosted on the receiving thread.
 
-One allocation carries a further constraint that is not obvious from the values: the five
+One allocation carries a further constraint that is not obvious from the values: the six
 settings messages are a contiguous, ordered range because `drain_pending_payload_messages`
-reclaims their heap payloads with a `PeekMessageW` range filter over `[REFRESH, TOPMOST]`. A
+reclaims their heap payloads with a `PeekMessageW` range filter over `[REFRESH, LANG]`. A
 constant added outside that span would be skipped and its `Box` leaked, so a compile-time
 assertion beside the constants pins the ordering and the width.
 
@@ -2151,15 +2153,19 @@ module: `mod.rs` (module wiring, `pub use` re-exports), `layout.rs`
 code that touches a device context), `plan.rs` (the planner that turns table
 plus measurements into rectangles, and the layout gate), `apply.rs` (puts a
 plan onto the live controls and resizes the frame), `window.rs`
-(window creation and the per-open named `settings` thread — a
-`thread::Builder`, per the naming rule under Thread Conventions — control
-wiring, the message loop, `SettingsSinkImpl`), `capture.rs` (the hotkey-capture control,
+(window creation, control wiring, the window procedure), `sink.rs`
+(`SettingsSinkImpl`, the messages it posts and who frees their payloads, and
+the per-open named `settings` thread with its message loop — a
+`thread::Builder`, per the naming rule under Thread Conventions),
+`controls.rs` (text and check-state helpers that need no window state),
+`capture.rs` (the hotkey-capture control,
 its own subclassed window class), `dark.rs` (all dark-mode painting: custom
 draw, subclassing, the `WM_CTLCOLOR*` colour table), `guard.rs` (the panic
 guard every callback on the thread runs under — see "Panic policy" under
-Worker Supervision & State Watchdog). `layout.rs`, `measure.rs` and `plan.rs`
-import one another in that order only and never the window code; the module
-header in `mod.rs` states the rule. Two supporting pieces
+Worker Supervision & State Watchdog). `layout.rs`, `measure.rs`, `plan.rs` and
+`apply.rs` import one another in that order (`apply.rs` also `controls.rs`) and
+never the window code; the module header in `mod.rs` states the rule. Two
+supporting pieces
 live outside the directory, alongside the platform module's other
 single-file seams: `platform/windows/autostart.rs` and
 `platform/windows/config_store.rs` (`WindowsConfigStore`, the `ConfigStore`
