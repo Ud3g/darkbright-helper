@@ -29,22 +29,29 @@
 //! painting (custom draw, window subclassing, the `WM_CTLCOLOR*` colour
 //! table) lives in [`dark`]; the panic guard all five callbacks run under —
 //! a panic in one closes the window instead of aborting the app — lives in
-//! [`guard`]; everything else — window creation, control wiring, the message
-//! loop and the `SettingsSink` seam — lives in [`window`].
+//! [`guard`]; how the controller's thread reaches the window — the
+//! `SettingsSink` seam, the messages posted across, who frees their payloads,
+//! and the thread with its message loop — lives in [`sink`]; text and
+//! check-state helpers that need no window state live in [`controls`];
+//! everything else — window creation, control wiring and the window
+//! procedure — lives in [`window`].
 //!
 //! Imports run one way through the layout files: [`layout`] names none of its
-//! siblings, [`measure`] only [`layout`], [`plan`] only those two. The
-//! planner can therefore be read, and its CI layout gate changed, without
-//! the window code; a new import from [`window`], [`dark`] or [`capture`]
-//! into one of the three gives that up.
+//! siblings, [`measure`] only [`layout`], [`plan`] only those two, and
+//! [`apply`] those three plus [`controls`]. The planner can therefore be
+//! read, and its CI layout gate changed, without the window code; a new
+//! import from [`window`], [`dark`] or [`capture`] into one of them gives
+//! that up.
 
 mod apply;
 mod capture;
+mod controls;
 mod dark;
 mod guard;
 mod layout;
 mod measure;
 mod plan;
+mod sink;
 mod window;
 
-pub use window::SettingsSinkImpl;
+pub use sink::SettingsSinkImpl;

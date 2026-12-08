@@ -11,10 +11,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::core::i18n::Lang;
 
+use super::controls::set_text;
 use super::layout::{SETTINGS_EX_STYLE, SETTINGS_STYLE, version_label};
 use super::measure::GdiMeasure;
 use super::plan::{Plan, plan_layout};
-use super::window::set_text;
 
 /// How [`apply`] places each control, in the batch and in the fallback alike.
 ///

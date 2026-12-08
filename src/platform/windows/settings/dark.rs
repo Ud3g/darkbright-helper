@@ -62,13 +62,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use super::super::theme;
+use super::controls::window_text;
 use super::guard;
 use super::layout::{
     CHECKBOX_TEXT_GAP, COMBO_TEXT_INSET, CONTROLS, ID_AUTOSTART, ID_HK_ERROR, ID_HK_HINT,
     ID_INACT_CHECK, ID_INACT_EDIT, ID_INTERCEPT, ID_LOG_CHECK, ID_LOG_HINT, ID_OSD_OPACITY_EDIT,
     ID_OSD_TIMEOUT_EDIT, ID_RESYNC_CHECK, ID_RESYNC_EDIT, ID_STEP_EDIT, ID_VERSION,
 };
-use super::window::{HotkeyStatusTone, WindowState, window_text, with_window_state};
+use super::window::{HotkeyStatusTone, WindowState, with_window_state};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Palette
