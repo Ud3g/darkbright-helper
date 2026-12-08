@@ -311,12 +311,6 @@ pub(crate) fn ensure_osd_class_registered() -> Result<PCWSTR> {
 
 /// Creates a new OSD window.
 ///
-/// The window is created as:
-/// - Layered (for transparency)
-/// - Transparent (click-through)
-/// - Tool window (no taskbar)
-/// - Topmost
-///
 /// # Errors
 ///
 /// Returns `BrightnessError::WindowsApi` if window class registration or
@@ -407,14 +401,8 @@ pub(crate) fn position_osd_window(hwnd: HWND, hmonitor: HMONITOR, with_error: bo
     Ok(())
 }
 
-/// Resizes the OSD window for compact or expanded (error) mode.
-///
-/// Uses `MonitorFromWindow` to determine the current monitor.
-///
-/// # Arguments
-///
-/// * `hwnd` - The `HWND` of the OSD window.
-/// * `with_error` - If true, use expanded height for error message row.
+/// Resizes the OSD window for compact or expanded (error row) mode, on the
+/// monitor it is currently on.
 ///
 /// # Errors
 ///
@@ -526,14 +514,8 @@ impl OsdWindow {
         Ok(Self { hwnd, timeout_ms })
     }
 
-    /// Shows the OSD for a specific monitor with the given state.
-    ///
-    /// Uses compact height (single bar row).
-    ///
-    /// # Arguments
-    ///
-    /// * `hmonitor` - The monitor to display the OSD on.
-    /// * `state` - The current monitor brightness state.
+    /// Shows the OSD on `hmonitor` with the given state, at compact height
+    /// (single bar row).
     ///
     /// # Errors
     ///
@@ -557,13 +539,8 @@ impl OsdWindow {
         Ok(())
     }
 
-    /// Triggers a redraw of the OSD with updated state.
-    ///
-    /// Resizes to compact height (no error row) and resets the auto-hide timer.
-    ///
-    /// # Arguments
-    ///
-    /// * `state` - The current monitor brightness state.
+    /// Triggers a redraw of the OSD with updated state, at compact height (no
+    /// error row), and resets the auto-hide timer.
     ///
     /// # Errors
     ///

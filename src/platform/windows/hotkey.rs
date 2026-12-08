@@ -881,28 +881,17 @@ impl std::fmt::Display for ParsedHotkey {
 // Hotkey Thread Entry Point
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Body of the dedicated hotkey thread: creates the manager, applies the
-/// startup bindings, signals readiness, then runs the message loop until
-/// `WM_QUIT` or a fatal `GetMessageW` error.
+/// Body of the dedicated hotkey thread.
 ///
 /// `up`/`down`/`intercept` are the bindings to start with — the startup
 /// config on first spawn, or [`crate::core::controller::Controller::hotkey_config`]
 /// on a supervised respawn, so a respawn after a live rebind re-registers
 /// what is actually configured now rather than reverting to stale bindings.
 ///
-/// `thread_id` is populated with `GetCurrentThreadId()` right before the
-/// ready signal: `RegisterHotKey`/`WM_HOTKEY` delivery is tied to the
-/// registering thread, so [`HotkeyPortImpl`] needs this thread's id to
-/// address it, and must never see a non-zero id before this thread is
-/// actually ready to receive `WM_APP_HOTKEY_WAKE`. A scope guard resets it
-/// to 0 when the loop exits — on a normal return and on a panic unwinding
-/// out of it alike — so a post to a dead thread fails cleanly instead of
-/// silently vanishing, or worse, reaching whatever thread the OS has since
-/// handed that id to.
-///
-/// A registration failure here is fatal — reported once through `ready_tx`,
-/// exactly like every other constructor/registration failure — and the
-/// thread exits without ever running the loop.
+/// `thread_id` is published only once registration has succeeded, so
+/// [`HotkeyPortImpl`] never addresses a thread that cannot take a wake yet,
+/// and `ClearOnExit` takes it back when the loop exits; "Worker threads
+/// are never joined." in `docs/architecture.md` has the rest.
 // Every non-Copy parameter is owned rather than borrowed on purpose: this
 // is the spawned thread's entry point (see `start_hotkey_thread` in `main.rs`),
 // so the caller hands over the shared cells and the startup values outright
@@ -965,7 +954,8 @@ pub fn run_hotkey_thread(
 /// message loop turns "the loop exited" into "the published thread id is
 /// gone" on every exit path, including a panic unwinding through the loop —
 /// a plain store after the call would be skipped by the unwind, and
-/// `HotkeyPortImpl::post` would keep addressing a dead thread's id.
+/// `HotkeyPortImpl::post` would keep addressing a dead thread's id, or
+/// whatever thread the OS has since handed that id to.
 struct ClearOnExit<'a>(&'a AtomicU32);
 
 impl Drop for ClearOnExit<'_> {
@@ -1015,17 +1005,11 @@ impl HotkeyPortImpl {
     /// Queues `command` under a fresh sequence number and wakes the hotkey
     /// thread.
     ///
-    /// If the wake itself fails, the command is removed from the queue again
-    /// *if it is still there*: nobody is going to drain it now, and leaving
-    /// it behind would let a later, unrelated wake (or a supervised respawn
-    /// sharing this same queue) apply a command the caller has already
-    /// treated as failed — diverging silently from the config the caller
-    /// reverted to. If an earlier wake still in flight drained it first, the
-    /// hotkey thread already owns the command and this returns `Ok`: the
-    /// ack it sends, or the controller's ack deadline if the thread dies
-    /// mid-apply, settles the outcome exactly as for a wake that succeeded.
-    /// Reverting here instead would race the thread's apply — the
-    /// divergence [`reconcile_failed_wake`] exists to rule out.
+    /// A failed wake is settled by [`reconcile_failed_wake`]. Left queued,
+    /// the command would be applied by a later, unrelated wake, or by a
+    /// respawned thread sharing this queue, after the caller has treated it
+    /// as failed. "A hotkey command whose wake failed is rolled back only if
+    /// it is still queued." in `docs/architecture.md` has the whole rule.
     ///
     /// # Errors
     ///

@@ -94,16 +94,8 @@ pub(crate) fn ensure_overlay_class_registered() -> Result<PCWSTR> {
     Ok(OVERLAY_CLASS_NAME)
 }
 
-/// Creates a new overlay window.
-///
-/// The window is created with the following attributes:
-/// - Layered (for opacity control)
-/// - Transparent (click-through)
-/// - Tool window (hidden from taskbar)
-/// - Topmost (always on top)
-/// - Popup (no border/caption)
-///
-/// The window is initially hidden and has 0 size.
+/// Creates a new overlay window, hidden and without a size until it is
+/// positioned.
 ///
 /// # Errors
 ///
@@ -301,13 +293,9 @@ impl OverlayManager {
         }
     }
 
-    /// Updates the overlay for a specific monitor.
-    ///
-    /// # Arguments
-    ///
-    /// * `monitor_id` - The unique identifier of the monitor.
-    /// * `hmonitor` - The Windows monitor handle (used for positioning).
-    /// * `opacity` - The desired opacity (0-100).
+    /// Updates the overlay for a specific monitor to `opacity` percent,
+    /// covering `hmonitor`. Opacity 0 hides the window, and creates none for
+    /// a monitor that has no overlay yet.
     ///
     /// # Errors
     ///

@@ -240,27 +240,16 @@ fn apply_window_theme(hwnd: HWND, dark: bool) {
 }
 
 /// Strips (or restores) the visual-styles theme on one of the five numeric
-/// edits.
+/// edits. A themed `EDIT` ignores whatever `WM_CTLCOLOREDIT` returns, so
+/// detaching it (an empty sub-app *and* sub-id name) is what lets
+/// [`ctlcolor_edit`] take effect at all; light mode's two null names are the
+/// documented reset to the class default theme.
 ///
-/// The strip's real job is the edit's *interior* colours: a themed `EDIT`
-/// ignores whatever `WM_CTLCOLOREDIT` returns and paints white-on-white
-/// regardless, so detaching from visual styles (an empty sub-app *and*
-/// sub-id name) is what lets [`ctlcolor_edit`] take effect at all.
-///
-/// The border is a separate, only-partially-solved problem, recorded here
-/// so a future maintainer does not re-chase it: [`install_edit_border_subclass`]
-/// hand-paints the frame on `WM_NCPAINT` in the correct dark grey (BGR 90,
-/// 90, 90), and that paint is correct immediately after every theme
-/// application. But comctl32 v6's edit control still direct-paints its own
-/// `COLOR_WINDOWFRAME` border (BGR 100, 100, 100) on every focus transition
-/// and at first show, regardless of the detachment above — there is no
-/// message the subclass can intercept ahead of that direct paint. Measured
-/// on hardware: a 1px colour delta between the two greys, judged
-/// imperceptible, and accepted rather than chased further.
-///
-/// Light mode passes `PCWSTR::null()` for both names — the documented way to
-/// reset a window to its class default theme — putting the ordinary themed
-/// edge back.
+/// The border stays only partly solved, on purpose: the edit direct-paints
+/// its own frame over the hand-painted one on every focus transition and at
+/// first show, with no message a subclass could intercept first. The 1px
+/// colour delta that leaves was judged imperceptible and accepted; read
+/// "Dark mode." in `docs/architecture.md` before chasing it again.
 fn apply_edit_theme(hwnd: HWND, dark: bool) {
     let (sub_app, sub_id) = if dark {
         (w!(""), w!(""))
@@ -583,16 +572,10 @@ fn brush_lresult(brush: HBRUSH) -> LRESULT {
 // ─────────────────────────────────────────────────────────────────────────────
 // Checkbox Labels (NM_CUSTOMDRAW)
 // ─────────────────────────────────────────────────────────────────────────────
-// A themed BUTTON-class control paints its own text via DrawThemeText and
-// ignores WM_CTLCOLORSTATIC's colour entirely — confirmed in the dark-mode
-// spike, where checkbox labels measured 1.27:1 contrast (effectively
-// invisible) against the dark background while plain STATIC labels in the
-// same window measured 14.3:1. Button controls support NM_CUSTOMDRAW since
-// Windows Vista (a Microsoft-documented custom-draw class, not the ordinal
-// surface theme.rs isolates), so the five checkboxes' labels are painted
-// entirely by hand at CDDS_PREPAINT: the glyph via DrawThemeBackground, the
-// text via a plain SetTextColor + DrawTextW, then CDRF_SKIPDEFAULT tells the
-// control not to paint anything itself afterward.
+// A themed BUTTON-class control paints its own text and ignores
+// WM_CTLCOLORSTATIC's colour, so the five checkboxes are painted entirely by
+// hand at CDDS_PREPAINT and answer CDRF_SKIPDEFAULT. "Dark mode." in
+// docs/architecture.md has the measured contrast behind that.
 
 /// Whether `id` is one of the five checkboxes whose label needs hand-painting.
 #[must_use]

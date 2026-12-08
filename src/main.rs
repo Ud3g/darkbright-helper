@@ -436,16 +436,9 @@ fn spawn_power_listener(tx: mpsc::Sender<BrightnessMessage>) {
 
 /// Spawns the system tray icon thread.
 ///
-/// The tray icon provides a menu for accessing settings and quitting the application.
-/// The thread runs until the application shuts down, when `main` takes the icon
-/// down through `TrayStatusHandle::shutdown`.
-///
-/// # Arguments
-///
-/// * `tx` - Channel sender to notify the main thread of tray events.
-/// * `status_tx` - Hands the tray's status handle back to the main thread so
-///   it can push degraded-state icon/tooltip updates.
-/// * `lang` - Initial UI language for the tooltip and menu text.
+/// The thread hands its status handle back through `status_tx`, so the main
+/// thread can push degraded-state icon and tooltip updates, and runs until
+/// `main` takes the icon down through `TrayStatusHandle::shutdown`.
 fn spawn_tray_thread(
     tx: mpsc::Sender<BrightnessMessage>,
     status_tx: mpsc::Sender<TrayStatusHandle>,

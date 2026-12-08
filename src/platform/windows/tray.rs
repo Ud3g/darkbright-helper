@@ -1340,13 +1340,9 @@ fn taskbar_created_message() -> Option<NonZeroU32> {
     })
 }
 
-/// Creates the hidden window the tray icon reports to.
-///
-/// Deliberately top-level rather than message-only (`HWND_MESSAGE`): the shell
-/// announces a restarted taskbar by *broadcasting* `"TaskbarCreated"`, and
-/// broadcasts skip message-only windows — the icon would vanish with Explorer
-/// and never come back. Never shown; `WS_EX_TOOLWINDOW` keeps it out of the
-/// taskbar and Alt-Tab.
+/// Creates the hidden window the tray icon reports to. Top-level rather than
+/// message-only (`HWND_MESSAGE`), so the shell's `"TaskbarCreated"` broadcast
+/// reaches it: "Surviving an Explorer Restart" in `docs/architecture.md`.
 ///
 /// # Errors
 ///

@@ -642,14 +642,10 @@ impl Config {
     }
 
     /// Loads configuration from `path`, recovering from the `.bak` sibling
-    /// when the primary file is unreadable or corrupt.
-    ///
-    /// On a successful load the backup is refreshed (best-effort) so it
-    /// always holds the last settings that parsed successfully — regardless
-    /// of whether the primary file was last written by the app or edited by
-    /// hand. On failure the corrupt primary file is left untouched for
-    /// inspection. Never fails: when neither file is usable, defaults are
-    /// returned, per the "invalid config is never fatal" contract.
+    /// when the primary file is unreadable or corrupt, and substituting
+    /// defaults when neither file is usable: it never fails. A successful
+    /// load refreshes the backup. "Atomic Writes & Backup Recovery" in
+    /// `docs/architecture.md` has the full contract.
     ///
     /// # Panics
     ///
