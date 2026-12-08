@@ -76,7 +76,7 @@ use super::sink::{
 /// Window class of the settings window itself. Registered by this module
 /// rather than taken from a dialog resource — the window is a plain
 /// top-level, not a real dialog.
-const SETTINGS_CLASS_NAME: PCWSTR = w!("DarkBrightSettings");
+pub(super) const SETTINGS_CLASS_NAME: PCWSTR = w!("DarkBrightSettings");
 
 /// Ensures the settings window class is registered exactly once, and
 /// remembers the outcome so a second attempt reports the original failure
@@ -1741,7 +1741,9 @@ unsafe extern "system" fn settings_wnd_proc(
                     LRESULT(0)
                 }
                 WM_APP_SETTINGS_FOCUS => {
-                    let _ = SetForegroundWindow(hwnd);
+                    if ON_SCREEN {
+                        let _ = SetForegroundWindow(hwnd);
+                    }
                     LRESULT(0)
                 }
                 WM_APP_SETTINGS_HK_ERROR | WM_APP_SETTINGS_HK_NOTICE => {
@@ -1775,6 +1777,8 @@ unsafe extern "system" fn settings_wnd_proc(
                     handle_destroy();
                     LRESULT(0)
                 }
+                #[cfg(test)]
+                super::sink::WM_APP_SETTINGS_TEST_PANIC => panic!("handler bug"),
                 _ => DefWindowProcW(hwnd, msg, wparam, lparam),
             }
         },
@@ -1829,9 +1833,18 @@ fn set_window_icons(hwnd: HWND, dpi: u32) -> Option<WindowIcons> {
     Some(icons)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Run once at the end of [`create_settings_window`] on this thread, with
+    /// the finished window: how a test makes creation fail, which no input
+    /// does.
+    pub(super) static INTERRUPT_CREATION: Cell<Option<fn(HWND)>> = const { Cell::new(None) };
+}
+
 /// Creates the window, its controls and fonts, positions everything, and
 /// populates it from `snapshot`. Returns the window's `HWND` once it is
-/// ready to pump messages.
+/// ready to pump messages: complete but still hidden, which
+/// [`present_settings_window`] ends.
 ///
 /// Its `WINDOW_STATE.with(|s| *s.borrow_mut() = Some(state))` below is one
 /// of the two `borrow_mut()` call sites in this module (see
@@ -1953,6 +1966,32 @@ pub(super) fn create_settings_window(
     WINDOW_STATE.with(|s| *s.borrow_mut() = Some(state));
     with_window_state(dark::apply_theme);
 
+    #[cfg(test)]
+    if let Some(interrupt) = INTERRUPT_CREATION.take() {
+        interrupt(hwnd);
+    }
+
+    Ok(hwnd)
+}
+
+/// Whether a settings window may come in front of the user. Not in a test
+/// run: the lifecycle tests in [`super::sink`] run the real window, which must
+/// stay hidden and leave the foreground with whoever is typing.
+const ON_SCREEN: bool = !cfg!(test);
+
+/// Shows the window [`create_settings_window`] built, brings it to the
+/// foreground and puts the keyboard on its first control. A test run gets
+/// none of the three ([`ON_SCREEN`]).
+pub(super) fn present_settings_window(hwnd: HWND) {
+    if !ON_SCREEN {
+        // Hidden is not enough. `SetFocus` on a control, which a hotkey
+        // capture calls, activates even a hidden window, and Windows may then
+        // hand it the foreground. A disabled window refuses the focus.
+        unsafe {
+            let _ = EnableWindow(hwnd, false);
+        }
+        return;
+    }
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
@@ -1965,8 +2004,6 @@ pub(super) fn create_settings_window(
             let _ = SetFocus(Some(initial_focus));
         }
     }
-
-    Ok(hwnd)
 }
 
 #[cfg(test)]

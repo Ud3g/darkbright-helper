@@ -40,7 +40,7 @@ use crate::core::state::{BrightnessMessage, SettingsSnapshot};
 
 use super::super::{hwnd_from_isize, hwnd_to_isize};
 use super::guard;
-use super::window::{create_settings_window, release_window_state};
+use super::window::{create_settings_window, present_settings_window, release_window_state};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Posted Messages
@@ -74,6 +74,12 @@ const _: () = {
     assert!(WM_APP_SETTINGS_TOPMOST < WM_APP_SETTINGS_LANG);
     assert!(WM_APP_SETTINGS_LANG - WM_APP_SETTINGS_REFRESH == 5);
 };
+
+/// Makes the window procedure panic. No real message does, so this is how a
+/// test stands in for a handler bug. It carries no payload, which is what
+/// lets it sit outside the drained range above.
+#[cfg(test)]
+pub(super) const WM_APP_SETTINGS_TEST_PANIC: u32 = WM_APP_SETTINGS_LANG + 1;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Sink
@@ -377,9 +383,9 @@ fn abandon_window(hwnd: HWND, claim: &SlotClaim) {
     }
 }
 
-/// Runs the settings window on the calling thread: creates it, publishes its
-/// `HWND` through `claim`, then pumps messages until the window closes or a
-/// callback panics. Spawned fresh by [`SettingsSinkImpl::open`] per
+/// Runs the settings window on the calling thread: creates and shows it,
+/// publishes its `HWND` through `claim`, then pumps messages until the window
+/// closes or a callback panics. Spawned fresh by [`SettingsSinkImpl::open`] per
 /// activation; the thread ends when this returns or unwinds, and dropping
 /// `claim` then tells the controller.
 fn run_settings_window(claim: &SlotClaim, snapshot: &SettingsSnapshot) {
@@ -391,6 +397,7 @@ fn run_settings_window(claim: &SlotClaim, snapshot: &SettingsSnapshot) {
         }
     };
 
+    present_settings_window(hwnd);
     claim.publish(hwnd);
     log::debug!("Settings window created");
 
@@ -419,11 +426,23 @@ fn run_settings_window(claim: &SlotClaim, snapshot: &SettingsSnapshot) {
 mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc::{Receiver, channel};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::thread::JoinHandle;
+    use std::time::{Duration, Instant};
 
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, HWND_MESSAGE, PM_NOREMOVE, WINDOW_EX_STYLE, WINDOW_STYLE,
+        CreateWindowExW, FindWindowExW, GUITHREADINFO, GetDlgItem, GetForegroundWindow,
+        GetGUIThreadInfo, GetWindowThreadProcessId, HWND_MESSAGE, IsWindow, IsWindowVisible,
+        PM_NOREMOVE, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SendMessageW, WINDOW_EX_STYLE,
+        WINDOW_STYLE, WM_CLOSE, WM_LBUTTONDOWN, WM_NULL,
     };
     use windows::core::{PCWSTR, w};
+
+    use crate::core::i18n::LanguageSetting;
+
+    use super::super::controls::get_text;
+    use super::super::layout::{ID_HK_ERROR, ID_HK_UP, ID_STEP_EDIT};
+    use super::super::window::{INTERRUPT_CREATION, SETTINGS_CLASS_NAME};
 
     use super::*;
 
@@ -635,5 +654,352 @@ mod tests {
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
+    }
+
+    // ── A real window ───────────────────────────────────────────────────
+    // The real settings window on a thread of its own, watched from the
+    // test's thread through what the controller has: the channel, the slot
+    // and the window handle. A test run never shows it.
+
+    /// Held by every test that runs a real settings window. They count the
+    /// process's settings windows, so only one may exist at a time.
+    static ONE_REAL_WINDOW: Mutex<()> = Mutex::new(());
+
+    fn one_real_window() -> MutexGuard<'static, ()> {
+        ONE_REAL_WINDOW
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How long a test waits for the settings thread before it fails. Sized
+    /// for a loaded CI runner; a healthy run needs a fraction of it.
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    fn wait_for<T>(probe: impl FnMut() -> Option<T>) -> Option<T> {
+        wait_within(PATIENCE, probe)
+    }
+
+    fn wait_within<T>(limit: Duration, mut probe: impl FnMut() -> Option<T>) -> Option<T> {
+        let deadline = Instant::now() + limit;
+        loop {
+            let found = probe();
+            if found.is_some() || Instant::now() >= deadline {
+                return found;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn snapshot() -> SettingsSnapshot {
+        SettingsSnapshot {
+            step_percent: 10,
+            osd_timeout_ms: 1500,
+            osd_opacity_percent: 90,
+            refresh_periodic_seconds: 300,
+            refresh_inactivity_seconds: 60,
+            hotkey_up: "Ctrl+Shift+Up".to_string(),
+            hotkey_down: "Ctrl+Shift+Down".to_string(),
+            intercept_brightness_keys: false,
+            file_log_enabled: false,
+            file_log_level: "info".to_string(),
+            language: LanguageSetting::System,
+            lang: Lang::default(),
+        }
+    }
+
+    impl Slot {
+        /// Runs a real settings window for this slot, as `open` does once it
+        /// holds the claim.
+        fn run_window(&self) -> JoinHandle<()> {
+            self.run_window_interrupted_by(|_| ())
+        }
+
+        /// [`Self::run_window`], with `interrupt` run at the end of the
+        /// window's creation.
+        fn run_window_interrupted_by(&self, interrupt: fn(HWND)) -> JoinHandle<()> {
+            let claim = self.claim().expect("an empty slot can be claimed");
+            std::thread::spawn(move || {
+                INTERRUPT_CREATION.set(Some(interrupt));
+                run_settings_window(&claim, &snapshot());
+            })
+        }
+
+        /// The window, once its thread has published it.
+        fn window(&self) -> HWND {
+            wait_for(|| {
+                let raw = self.value();
+                (raw != 0 && raw != OPENING).then(|| hwnd_from_isize(raw))
+            })
+            .expect("the settings thread publishes its window")
+        }
+
+        /// Everything the controller was sent since the last call, oldest
+        /// first, by variant name.
+        fn received(&self) -> Vec<String> {
+            self.messages
+                .try_iter()
+                .map(|message| format!("{message:?}"))
+                .collect()
+        }
+
+        /// The next message to the controller, by variant name, waiting for
+        /// it if need be.
+        fn next_received(&self) -> String {
+            let message = self.messages.recv_timeout(PATIENCE);
+            format!("{:?}", message.expect("the controller is sent a message"))
+        }
+    }
+
+    fn post(hwnd: HWND, msg: u32) {
+        // SAFETY: cross-thread `PostMessageW`, as in `post_simple`.
+        unsafe { PostMessageW(Some(hwnd), msg, WPARAM(0), LPARAM(0)) }
+            .expect("the window takes a posted message");
+    }
+
+    fn exists(hwnd: HWND) -> bool {
+        unsafe { IsWindow(Some(hwnd)) }.as_bool()
+    }
+
+    /// How many settings windows this process has, shown or not.
+    fn settings_windows() -> usize {
+        let mut count = 0;
+        let mut after = None;
+        while let Ok(found) =
+            unsafe { FindWindowExW(None, after, SETTINGS_CLASS_NAME, PCWSTR::null()) }
+        {
+            let mut process = 0;
+            // SAFETY: writes the one `u32` it is pointed at, a live local.
+            unsafe { GetWindowThreadProcessId(found, Some(&raw mut process)) };
+            if process == std::process::id() {
+                count += 1;
+            }
+            after = Some(found);
+        }
+        count
+    }
+
+    /// What a test run must leave alone: the screen and the foreground. The
+    /// window may not even be its own thread's active window. From there it
+    /// is Windows that decides whether it gets the foreground, by rules that
+    /// depend on what the desktop is doing at that moment.
+    #[track_caller]
+    fn assert_off_screen(hwnd: HWND) {
+        assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
+        let mut gui = GUITHREADINFO {
+            cbSize: u32::try_from(size_of::<GUITHREADINFO>()).unwrap(),
+            ..Default::default()
+        };
+        // SAFETY: fills the `GUITHREADINFO` it is pointed at, a live local
+        // whose `cbSize` says how large it is.
+        unsafe {
+            let thread = GetWindowThreadProcessId(hwnd, None);
+            GetGUIThreadInfo(thread, &raw mut gui).expect("the window's thread can be queried");
+        }
+        assert_ne!(gui.hwndActive, hwnd, "the hidden window was activated");
+        assert_ne!(unsafe { GetForegroundWindow() }, hwnd);
+    }
+
+    /// Joins the settings thread. A thread that never ends fails the test
+    /// instead of hanging the suite.
+    fn join_in_time(thread: JoinHandle<()>) -> std::thread::Result<()> {
+        wait_for(|| thread.is_finished().then_some(())).expect("the settings thread ends");
+        thread.join()
+    }
+
+    #[test]
+    fn closing_the_window_ends_its_thread_and_leaves_the_slot_free_for_the_next_one() {
+        let _one = one_real_window();
+        let slot = Slot::empty();
+        let thread = slot.run_window();
+        let hwnd = slot.window();
+        assert_off_screen(hwnd);
+
+        post(hwnd, WM_CLOSE);
+        join_in_time(thread).expect("the settings thread ends in order");
+
+        assert_eq!(slot.received(), ["SettingsClosed"]);
+        assert_eq!(slot.value(), 0);
+        assert!(!exists(hwnd));
+        assert!(slot.claim().is_ok());
+    }
+
+    #[test]
+    fn a_handler_panic_during_a_hotkey_capture_closes_the_window_without_the_capture_ending() {
+        let _one = one_real_window();
+        let slot = Slot::empty();
+        let thread = slot.run_window();
+        let hwnd = slot.window();
+        let field = unsafe { GetDlgItem(Some(hwnd), i32::from(ID_HK_UP)) }
+            .expect("the window has the hotkey field");
+
+        // A click starts the capture, which suspends the hotkeys and asks
+        // for the keyboard focus.
+        post(field, WM_LBUTTONDOWN);
+        assert_eq!(slot.next_received(), "HotkeyCaptureStarted");
+        assert_off_screen(hwnd);
+
+        post(hwnd, WM_APP_SETTINGS_TEST_PANIC);
+        join_in_time(thread).expect("the panic stays inside the window procedure");
+
+        // Next, with no `HotkeyCaptureEnded` before it: this report is all
+        // that gives the hotkeys back.
+        assert_eq!(slot.next_received(), "SettingsClosed");
+        assert_eq!(slot.value(), 0);
+        assert!(!exists(hwnd));
+        assert!(slot.claim().is_ok());
+    }
+
+    #[test]
+    fn a_panic_while_the_window_is_created_unwinds_the_thread_and_frees_the_slot() {
+        let _one = one_real_window();
+        let slot = Slot::empty();
+        let thread = slot.run_window_interrupted_by(|_| panic!("creation bug"));
+
+        assert!(join_in_time(thread).is_err());
+
+        assert_eq!(slot.received(), ["SettingsClosed"]);
+        assert_eq!(slot.value(), 0);
+        // Nothing destroyed the window; it went with its thread.
+        assert_eq!(settings_windows(), 0);
+        assert!(slot.claim().is_ok());
+    }
+
+    #[test]
+    fn a_handler_panic_while_the_window_is_created_ends_the_thread_and_frees_the_slot() {
+        let _one = one_real_window();
+        let slot = Slot::empty();
+        let thread = slot.run_window_interrupted_by(|hwnd| unsafe {
+            SendMessageW(hwnd, WM_APP_SETTINGS_TEST_PANIC, None, None);
+        });
+
+        join_in_time(thread).expect("the panic stays inside the window procedure");
+
+        assert_eq!(slot.received(), ["SettingsClosed"]);
+        assert_eq!(slot.value(), 0);
+        assert_eq!(settings_windows(), 0);
+        assert!(slot.claim().is_ok());
+    }
+
+    // ── Through the sink ────────────────────────────────────────────────
+
+    /// A real sink with its window open. Dropping it closes the window and
+    /// waits for the thread, so the next test starts with none.
+    struct OpenWindow {
+        sink: SettingsSinkImpl,
+        controller: Receiver<BrightnessMessage>,
+        hwnd: HWND,
+        /// From `open` to the handle in the slot.
+        opening_took: Duration,
+    }
+
+    impl OpenWindow {
+        fn new() -> Self {
+            let (tx, controller) = channel();
+            let mut sink = SettingsSinkImpl::new(tx);
+            let started = Instant::now();
+            sink.open(&snapshot());
+            let hwnd = wait_for(|| sink.target_hwnd()).expect("`open` publishes a window");
+            Self {
+                sink,
+                controller,
+                hwnd,
+                opening_took: started.elapsed(),
+            }
+        }
+
+        /// Control `id`'s text. Reading it across threads waits for the
+        /// settings thread, so one that no longer answers fails the test
+        /// here instead of blocking the read for good.
+        #[track_caller]
+        fn text_of(&self, id: u16) -> String {
+            let patience = u32::try_from(PATIENCE.as_millis()).unwrap();
+            let answered = unsafe {
+                SendMessageTimeoutW(
+                    self.hwnd,
+                    WM_NULL,
+                    WPARAM(0),
+                    LPARAM(0),
+                    SMTO_ABORTIFHUNG,
+                    patience,
+                    None,
+                )
+            };
+            assert_ne!(answered.0, 0, "the settings thread no longer answers");
+            get_text(self.hwnd, id)
+        }
+
+        /// Waits for control `id` to show `text`: what the sink posts takes
+        /// effect whenever the settings thread gets to it.
+        #[track_caller]
+        fn assert_shows(&self, id: u16, text: &str) {
+            let shown = wait_for(|| Some(self.text_of(id)).filter(|shown| shown == text));
+            assert!(
+                shown.is_some(),
+                "control {id} shows {:?}, not {text:?}",
+                self.text_of(id)
+            );
+        }
+    }
+
+    impl Drop for OpenWindow {
+        fn drop(&mut self) {
+            // SAFETY: cross-thread `PostMessageW`, as in `post_simple`.
+            unsafe {
+                let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            while let Ok(message) = self.controller.recv_timeout(PATIENCE) {
+                if matches!(message, BrightnessMessage::SettingsClosed) {
+                    break;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn opening_again_while_the_window_exists_keeps_that_one_window() {
+        let _one = one_real_window();
+        let mut open = OpenWindow::new();
+
+        open.sink.open(&snapshot());
+
+        assert_eq!(open.sink.target_hwnd(), Some(open.hwnd));
+        // A second window would take about as long to appear as the first;
+        // the floor covers a first one that was unusually quick.
+        let long_enough = (3 * open.opening_took).max(Duration::from_millis(200));
+        let second = wait_within(long_enough, || (settings_windows() > 1).then_some(()));
+        assert!(second.is_none(), "a second settings window appeared");
+        assert_eq!(settings_windows(), 1);
+        // The second `open` asked the window to come to the front. Posted
+        // messages arrive in order, so once this notice shows, that request
+        // has been handled.
+        open.sink.hotkey_notice("after the focus request");
+        open.assert_shows(ID_HK_ERROR, "after the focus request");
+        assert_off_screen(open.hwnd);
+    }
+
+    #[test]
+    fn a_refresh_shows_the_new_snapshot_in_the_windows_controls() {
+        let _one = one_real_window();
+        let mut open = OpenWindow::new();
+        assert_eq!(open.text_of(ID_STEP_EDIT), "10");
+
+        open.sink.refresh(&SettingsSnapshot {
+            step_percent: 25,
+            ..snapshot()
+        });
+
+        open.assert_shows(ID_STEP_EDIT, "25");
+    }
+
+    #[test]
+    fn a_hotkey_error_and_a_notice_each_reach_the_status_line() {
+        let _one = one_real_window();
+        let mut open = OpenWindow::new();
+
+        open.sink.hotkey_error("Ctrl+Shift+Up is taken");
+        open.assert_shows(ID_HK_ERROR, "Ctrl+Shift+Up is taken");
+
+        open.sink.hotkey_notice("brightness keys stay with Windows");
+        open.assert_shows(ID_HK_ERROR, "brightness keys stay with Windows");
     }
 }

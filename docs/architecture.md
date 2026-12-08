@@ -2635,7 +2635,7 @@ release history, not in a table here.
 
 #### Settings Window Test
 
-The controller's own logic (every `SettingChanged` variant, debounced save timing, rebind success/failure/revert, the capture-suspension reconciliation rules, restore-defaults, the merge-on-external-change save path) is covered by controller unit tests against fake seams, and the footer links' click, keyboard and focus behaviour by tests in `settings/window.rs` that drive a real `SysLink` in a window that is never shown, its keys routed through `IsDialogMessageW`. What remains — real window behaviour, real theming, real hardware timing — is manual, carried over from the settings-window design spec's Testing section:
+The controller's own logic (every `SettingChanged` variant, debounced save timing, rebind success/failure/revert, the capture-suspension reconciliation rules, restore-defaults, the merge-on-external-change save path) is covered by controller unit tests against fake seams, the footer links' click, keyboard and focus behaviour by tests in `settings/window.rs` that drive a real `SysLink` in a window that is never shown, its keys routed through `IsDialogMessageW`, and how the settings thread opens, publishes, refreshes and closes its window by tests in `settings/sink.rs` that run the real window, never shown either: a second `open` leaves one window, and a `refresh`, a hotkey error and a notice arrive in its controls. What remains — real window behaviour, real theming, real hardware timing — is manual, carried over from the settings-window design spec's Testing section:
 
 - Live light/dark switch with the dialog open
 - Dragging across monitors with different DPI
@@ -2651,11 +2651,14 @@ The controller's own logic (every `SettingChanged` variant, debounced save timin
 - Both footer links: open the window fresh from the tray menu and click one link once — the first click must open its target. Close the window and repeat for the other link (a click on either link gives the pair keyboard focus, which would hide a swallowed first click on the other). Then, by keyboard: Tab from the control above lands on "Open config file" and a second Tab on "Open log folder"; Shift+Tab goes back from the second link to the first, and Shift+Tab from "Restore defaults" lands on the first link, not the second. Exactly one link shows a focus rectangle while the keyboard is on the pair — the first one too, and never both — and Enter opens the link that has it, also right after a mouse click moved it to the other one
 
 #### Settings Window Panic Test
+
+The tests in `settings/sink.rs` run the real settings window on a thread of its own, hidden, and make its window procedure panic: during a hotkey capture, and during creation both inside a callback and outside one. Each time the thread ends, the controller is sent `SettingsClosed` exactly once — with no `HotkeyCaptureEnded` before it after the capture — and the handle slot can be claimed again; what the controller does with that report while a capture is open, resuming the hotkeys, is covered by its own tests. That leaves this procedure with what a hidden window in a test build cannot show: the window closing in front of the user, a panic in the capture control's own procedure, the app's real hotkeys answering afterwards, Settings reopening from the tray menu, and the release profile still unwinding (run it once with `cargo run --release` and file logging at `debug` after a change to `[profile.release]`). It is due after a change to `settings/guard.rs`, to the thread's teardown in `settings/sink.rs` or to that profile, not on every pass.
+
 1. In a throwaway build, make a settings handler panic: add `panic!("deliberate");` as the first statement of `handle_capture_keydown` in `settings/capture.rs`. Start it with `RUST_LOG=debug`
 2. Open Settings from the tray, click the "Brightness up" hotkey field so that it shows the capture prompt (the hotkeys are suspended from here on), and press a letter key
 3. **Expected**: the settings window closes at once and the app keeps running — the tray icon stays. The log shows "Thread panicked" with `payload=deliberate`, `thread=settings` and a location in `capture.rs`, then "Closing the settings window: one of its handlers panicked" and "Settings window message loop ended"
-4. Press the brightness hotkeys, taking a monitor below 0% and back up
-5. **Expected**: the hotkeys work again, although the capture never ended on its own; the OSD appears, the overlay dims and lifts
+4. Press a brightness hotkey
+5. **Expected**: the OSD appears — the hotkeys work again, although the capture never ended on its own
 6. Open Settings from the tray again
 7. **Expected**: a new window opens and works normally until the panic is provoked again
 
