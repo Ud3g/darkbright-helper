@@ -15,7 +15,7 @@ publish = false
 # remain deliberate standalone undertakings with a full manual hardware test
 # pass (DDC, OSD, overlay, tray, hotkeys, power events) — never a side effect
 # of another change.
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Shell",
