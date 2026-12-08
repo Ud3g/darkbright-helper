@@ -2163,8 +2163,9 @@ its own subclassed window class), `dark.rs` (all dark-mode painting: custom
 draw, subclassing, the `WM_CTLCOLOR*` colour table), `guard.rs` (the panic
 guard every callback on the thread runs under — see "Panic policy" under
 Worker Supervision & State Watchdog). `layout.rs`, `measure.rs`, `plan.rs` and
-`apply.rs` import one another in that order only and never the window code; the
-module header in `mod.rs` states the rule. Two supporting pieces
+`apply.rs` import one another in that order (`apply.rs` also `controls.rs`) and
+never the window code; the module header in `mod.rs` states the rule. Two
+supporting pieces
 live outside the directory, alongside the platform module's other
 single-file seams: `platform/windows/autostart.rs` and
 `platform/windows/config_store.rs` (`WindowsConfigStore`, the `ConfigStore`

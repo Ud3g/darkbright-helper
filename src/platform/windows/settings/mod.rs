@@ -41,7 +41,9 @@
 //! [`apply`] those three plus [`controls`]. The planner can therefore be
 //! read, and its CI layout gate changed, without the window code; a new
 //! import from [`window`], [`dark`] or [`capture`] into one of them gives
-//! that up.
+//! that up. [`sink`] and [`window`] import each other on purpose: the thread
+//! in one creates the window in the other, whose procedure takes its
+//! payloads back from the first.
 
 mod apply;
 mod capture;

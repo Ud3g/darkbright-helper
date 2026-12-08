@@ -17,6 +17,11 @@
 //! - [`drain_pending_payload_messages`], for a message it removed from the
 //!   queue, which is therefore never delivered. This one is depth on top of
 //!   the other two, not a path they rely on.
+//!
+//! No payload is freed twice. One can be leaked, after a callback panicked:
+//! the guard then answers every message with the default procedure, so a
+//! payload message that a nested modal loop still dispatches before the
+//! thread's own loop ends reaches none of the three.
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -275,8 +280,7 @@ impl SettingsSink for SettingsSinkImpl {
 /// the module doc that owns the payload now, so that this runs once for it.
 unsafe fn reclaim<T>(lparam: LPARAM) -> T {
     let ptr: *mut T = std::ptr::with_exposed_provenance_mut(lparam.0.cast_unsigned());
-    // SAFETY: by the caller's contract `ptr` is `post_boxed`'s
-    // `Box::into_raw` pointer to a `T`, and nothing has freed it yet.
+    // SAFETY: the contract above.
     *unsafe { Box::from_raw(ptr) }
 }
 
@@ -288,8 +292,7 @@ unsafe fn reclaim<T>(lparam: LPARAM) -> T {
 /// `lparam` must be that of a delivered `WM_APP_SETTINGS_REFRESH`, and this
 /// the only call for it.
 pub(super) unsafe fn delivered_snapshot(lparam: LPARAM) -> SettingsSnapshot {
-    // SAFETY: the delivery reclaim; the message id the caller vouches for
-    // fixes the payload's type.
+    // SAFETY: the delivery reclaim, under the contract above.
     unsafe { reclaim(lparam) }
 }
 
