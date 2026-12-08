@@ -152,12 +152,8 @@ impl Drop for SlotClaim {
 /// created, otherwise the real `HWND`. It crosses the thread boundary as an
 /// `AtomicIsize` rather than a raw `HWND` because `HWND` is a pointer type
 /// and not `Send`/`Sync` — the same seam shape `TrayStatusHandle` uses for
-/// the tray window's handle. The slot is claimed ([`SlotClaim`]) in `open()`
-/// *before* spawning, not written after the window finishes
-/// creating: creation is not instant (class registration, every child
-/// control, two fonts, layout, population), and a second
-/// activation landing inside that window would otherwise see the slot still
-/// at `0` and spawn a duplicate window/thread.
+/// the tray window's handle. The docs of `OPENING` and `SlotClaim` say how
+/// the slot is claimed.
 pub struct SettingsSinkImpl {
     tx: Sender<BrightnessMessage>,
     hwnd: Arc<AtomicIsize>,

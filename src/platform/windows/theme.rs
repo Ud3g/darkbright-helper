@@ -235,17 +235,10 @@ pub(crate) fn allow_dark_mode_for_window(hwnd: HWND) {
 
 /// Picks up a system light/dark setting that changed since the last menu.
 ///
-/// Call immediately before building a popup menu. Windows announces such a
-/// change with a `WM_SETTINGCHANGE` broadcast, which the tray window receives
-/// but deliberately ignores: refreshing where the menu is built leaves no
-/// delivery path that could silently fail, and it runs on the tray thread,
-/// which is the thread that owns the menu. At one call per menu opening the
-/// cost is irrelevant.
-///
-/// Both calls are needed: `FlushMenuThemes` on its own leaves the menu in the
-/// colour it had when the process started, which is why the refresh comes
-/// first. The same pairing appears in the reference implementations that use
-/// this API (wxWidgets `darkmode.cpp`, `ysc3839/win32-darkmode`).
+/// Call immediately before building a popup menu, on the tray thread, which
+/// owns the menu; at one call per menu opening the cost is irrelevant. Why
+/// here rather than on `WM_SETTINGCHANGE`, and why the refresh has to come
+/// before the flush: "Menu Theming" in `docs/architecture.md`.
 pub(crate) fn refresh_menu_theme() {
     let Some(api) = api() else { return };
     // SAFETY: pointers resolved from the ordinals for exactly these signatures.

@@ -138,15 +138,11 @@ const CAPTURE_CLASS_NAME: PCWSTR = w!("DarkBrightHotkeyCapture");
 static REGISTER_CAPTURE_CLASS_ONCE: OnceLock<Result<()>> = OnceLock::new();
 
 /// Registers the hotkey capture control's window class exactly once.
-/// `CS_HREDRAW | CS_VREDRAW` matches every other custom-draw window in this
-/// crate ([`osd.rs`](super::super::osd)): the control's whole client area is text,
-/// so any resize (a DPI change, for one) must repaint it fully rather than
-/// keeping stale pixels in a corner GDI didn't think needed erasing. The
-/// class background brush is `COLOR_WINDOW` (the same white/themed-window
-/// colour a real `EDIT` control paints), so in light mode `WM_ERASEBKGND`'s
-/// default handling alone gets the backdrop right; in dark mode the
-/// control's own erase handler paints the fill instead. [`paint_capture`]
-/// only ever draws text and the focus rectangle on top of it.
+/// `CS_HREDRAW | CS_VREDRAW` because the control's whole client area is
+/// text: any resize must repaint it fully rather than keep stale pixels in
+/// a corner. The `COLOR_WINDOW` class brush, the colour a real `EDIT`
+/// paints, is the whole backdrop in light mode only; in dark mode the
+/// control's own erase handler paints the fill.
 ///
 /// # Errors
 ///
@@ -531,17 +527,11 @@ fn apply_snapshot(state: &WindowState, snap: &SettingsSnapshot) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Per-window state, set once creation finishes and cleared on `WM_DESTROY`.
-/// Lives in a thread-local because the window's own dedicated thread is the
-/// only thread that ever touches it, and a plain `extern "system"` wndproc
-/// has no other way to reach it — the same pattern `tray.rs`/`osd.rs` use
-/// for their thread-local render/sender state. Every field except the
-/// `Cell`s is written once (at construction) and only ever read afterward,
-/// which is what lets every reader below use `RefCell::borrow` (any number
-/// of these can be held at once) instead of `borrow_mut` (which panics if a
-/// second one is attempted while the first is still live); the `Cell`
-/// fields are mutated through that same shared borrow via their own
-/// interior mutability, so they don't need one either — see
-/// [`with_window_state`] for the invariant that keeps this sound.
+/// Lives in a thread-local because the window's own thread is the only one
+/// that ever touches it, and a plain `extern "system"` wndproc has no other
+/// way to reach it. Every field except the `Cell`s is written once, at
+/// construction, and the `Cell`s change through a shared borrow, so no
+/// reader needs a mutable one: [`with_window_state`] has the rule.
 pub(super) struct WindowState {
     pub(super) hwnd: HWND,
     /// The language every label is currently rendered in. Written at
@@ -650,34 +640,30 @@ thread_local! {
 /// Runs `f` with the open window's state, if any. The single choke point
 /// for reaching [`WINDOW_STATE`] from a control-wiring handler.
 ///
-/// `RefCell::borrow` (used here) allows any number of live shared borrows
-/// at once, so a Win32 call inside `f` that re-enters the settings module's
-/// callbacks is safe exactly because that re-entry only ever takes another
-/// shared `borrow()` in turn. Such calls are ordinary here: `SetWindowTextW`
-/// on an edit synchronously fires `EN_CHANGE` (unwired, so the reentrant
-/// `WM_COMMAND` does nothing further), and rebuilding the fonts or
-/// redrawing for a theme change repaints controls synchronously, among
-/// others. What is *not* safe is a `borrow_mut()` taken while any borrow —
-/// including one further up the very call stack a re-entrant path is on —
-/// is still live: that panics immediately. [`release_window_state`] and
-/// [`create_settings_window`]'s initial population are the only two places
-/// in this module that take one, and each is safe for its own reason (see
-/// their doc comments) — a third `borrow_mut` anywhere in this module's
-/// call graph would need the same scrutiny, or today's harmless nesting
-/// turns into a live panic the moment it executes. The panic would be
-/// contained (see [`guard`](super::guard)) and cost the window rather than
-/// the app, which is no reason to add one lightly: a test pins the count at
-/// two.
+/// The borrow is shared because Win32 calls inside `f` re-enter the settings
+/// module's callbacks, which borrow again: `SetWindowTextW` on an edit
+/// synchronously fires `EN_CHANGE` (unwired, so the nested `WM_COMMAND` does
+/// nothing further), and rebuilding the fonts or redrawing for a theme
+/// change repaints controls synchronously, among others. Shared borrows
+/// nest freely. A `borrow_mut()` taken while any borrow is live, one further
+/// up the call stack included, panics on the spot.
+///
+/// So the module takes a mutable borrow in exactly two places,
+/// [`release_window_state`] and [`create_settings_window`]'s initial
+/// population, each safe for the reason its own doc gives, and a test pins
+/// the count at two. A third needs the same scrutiny, or it panics the first
+/// time it runs under a live borrow. That panic would be contained (see
+/// [`guard`](super::guard)) and cost the window rather than the app, which
+/// is no reason to add one lightly.
 ///
 /// `DestroyWindow` has to be called with no borrow held: it sends
 /// `WM_DESTROY` synchronously, which ends in [`release_window_state`]'s
-/// `borrow_mut()`. `MessageBoxW` is always called with none either (see
-/// `confirm_restore_defaults`, `show_owned_error_message_box`) — not
-/// because a shared borrow across it would panic by itself, but because it
-/// pumps the *entire* message queue rather than firing one synchronous
-/// notification, which is a much larger reentrant surface to keep
-/// reasoning about; callers should keep doing that for anything beyond a
-/// single synchronous control notification.
+/// `borrow_mut()`. `MessageBoxW` is called with none either (see
+/// `confirm_restore_defaults`, `show_owned_error_message_box`). A shared
+/// borrow across it would not panic by itself, but it pumps the *entire*
+/// message queue rather than firing one synchronous notification, a much
+/// larger reentrant surface to reason about. A borrow should span a single
+/// synchronous control notification at most.
 pub(super) fn with_window_state(f: impl FnOnce(&WindowState)) {
     WINDOW_STATE.with(|s| {
         if let Some(state) = s.borrow().as_ref() {
@@ -824,22 +810,12 @@ fn apply_dpi_change(hwnd: HWND, change: DpiChange) {
     configure_combo_height(hwnd);
 }
 
-/// Rebuilds both fonts in `face` at `dpi` and moves every control onto them:
-/// what a DPI change does for the new size and a language switch for a
-/// language drawn in another face.
-///
-/// The new handles are swapped into [`WindowState`] before `WM_SETFONT` goes
-/// to any control, so a paint reentered synchronously from that message —
-/// the checkbox custom-draw, the combo, the capture fields, all of which
-/// read the `WindowState` font directly rather than a control's own stored
-/// one — already sees the new handle, never a stale one. The old handles are
-/// freed last.
+/// Rebuilds both fonts in `face` at `dpi` and moves every control onto them.
+/// The order of its steps is load-bearing: "Font." in
+/// `docs/architecture.md`, under "Settings Window".
 ///
 /// If either font cannot be created the window keeps the pair it has: fonts
 /// of the old size or face still draw, a null handle would not.
-///
-/// Every measurement taken in the old fonts is stale afterwards; the caller
-/// follows up with [`relayout`] and [`configure_combo_height`].
 fn rebuild_fonts(state: &WindowState, dpi: u32, face: &str) {
     let new_regular = build_font(dpi, FW_NORMAL, face);
     let new_bold = build_font(dpi, FW_BOLD, face);
@@ -944,20 +920,10 @@ fn handle_refresh_message(snapshot: &SettingsSnapshot) {
     with_window_state(|state| apply_snapshot(state, snapshot));
 }
 
-/// Relabels the whole window in the language `wparam` names: every control
-/// with a `TextKey`, the title, both pickers (re-filled under the
-/// notification guard so the re-fill is never taken for a selection), and
-/// the two capture fields, which repaint their wire text through
-/// `display_text`. A language drawn in another face than the one it replaces
-/// also gets both fonts rebuilt ([`rebuild_fonts`]); between two languages
-/// of one face the fonts stay as they are. Every caption having changed,
-/// the window then re-measures and resizes to fit the new one — keeping its
+/// Relabels the whole window in the language `wparam` names. Every caption
+/// changes, so the window then re-measures and resizes to fit — keeping its
 /// position, since the user may have dragged it and a caption change is no
-/// reason to move it. The hotkey status line redraws too, from whatever
-/// [`WindowState::hotkey_status_key`] remembers: a fixed message reappears
-/// in the new language, and anything else (an empty line, or a message that
-/// embeds runtime detail no key can rebuild) is cleared rather than left in
-/// the language it was shown in.
+/// reason to move it.
 fn handle_language_message(hwnd: HWND, wparam: WPARAM) {
     let Some(lang) = Lang::from_index(wparam.0) else {
         log::warn!(index = wparam.0; "Ignoring settings language update with an unknown index");
@@ -983,6 +949,7 @@ fn handle_language_message(hwnd: HWND, wparam: WPARAM) {
             let _ = SetWindowTextW(hwnd, PCWSTR(title.as_ptr()));
         }
 
+        // Under the guard, so the re-fill is never taken for a selection.
         SUPPRESS_NOTIFICATIONS.with(|guard| guard.set(true));
         for (id, entries) in [
             (ID_LOG_LEVEL, log_level_combo_entries(s)),
@@ -1026,21 +993,17 @@ fn handle_language_message(hwnd: HWND, wparam: WPARAM) {
     }
 }
 
-/// Shows `message` on the hotkey status line. A registration error and a
-/// non-error notice share the single `ID_HK_ERROR` control — it is one inline
-/// status line, not two — so both go through this same function. `tone` is
-/// stored before the text is set, because setting the text repaints the line
-/// and the control-colour handler reads the stored tone to choose red for an
-/// error or the hint grey for a notice.
+/// Shows `message` on the hotkey status line, the one control errors and
+/// notices share. `tone` is stored before the text is set, because setting
+/// the text repaints the line and the control-colour handler reads the
+/// stored tone.
 ///
-/// The controller composes `message` already resolved to text, with no key
-/// travelling alongside it, so whether it can be redrawn after a later
-/// language switch is recovered here by matching it back against the
-/// current language's fixed table (`HotkeyStatusKey::matching`) — the
-/// controller resolved it from that same table in that same language, so
-/// the match is exact whenever the message is one of the fixed ones, and
-/// `None` otherwise (a hotkey-thread error string, or the formatted
-/// restore-also-failed message).
+/// `message` arrives as resolved text with no key, so whether a later
+/// language switch can redraw it is recovered here, by matching it against
+/// the current language's fixed messages (`HotkeyStatusKey::matching`). The
+/// controller resolved it from that same table, so a fixed message matches
+/// exactly; anything else (a hotkey-thread error string, the formatted
+/// restore-also-failed message) yields `None`.
 fn handle_hotkey_message_text(message: &str, tone: HotkeyStatusTone) {
     with_window_state(|state| {
         let key = HotkeyStatusKey::matching(message, strings(state.lang.get()));
@@ -1435,13 +1398,9 @@ fn handle_restore_click(hwnd: HWND) {
 /// A bare `MessageBoxW` call rather than `platform/windows/mod.rs`'s
 /// helpers, which are OK-only and have no result to report.
 ///
-/// No explicit focus save/restore wraps this call: a modal `MessageBoxW`
-/// owned by `hwnd` is a separate top-level window taking activation away
-/// from and back to its owner, so opening and closing it round-trips
-/// through `WM_ACTIVATE` like any other activation change — `handle_activate`
-/// already saves and restores focus for that. Even on the off chance
-/// activation alone left focus stranded on `hwnd`, `WM_SETFOCUS`'s own
-/// `restore_focus` call catches it immediately.
+/// No focus save and restore wraps the call: the box opening and closing is
+/// an activation change like any other, which "Focus save/restore." in
+/// `docs/architecture.md` covers.
 fn confirm_restore_defaults(hwnd: HWND) -> bool {
     let s = window_strings();
     let message = wide(s.msgbox_restore_defaults_question);
@@ -1460,18 +1419,12 @@ fn confirm_restore_defaults(hwnd: HWND) -> bool {
     result == IDOK
 }
 
-/// Blocking OK message box with an error icon, owned by `hwnd` so it stays
-/// in front of this `WS_EX_TOPMOST` window and disables it for the
-/// duration — a plain `MessageBoxW` call rather than
-/// `platform/windows/mod.rs`'s `show_error_message_box`, which is
-/// owner-less and would otherwise render in the normal window band
-/// (potentially behind this window) without disabling it, leaving room to
-/// click the same control again and stack a second modal box on top.
-///
-/// Same reasoning as [`confirm_restore_defaults`] for not wrapping this call
-/// in an explicit focus save/restore: `WM_ACTIVATE` already covers a modal
-/// child's open/close, and `WM_SETFOCUS` backstops the case where it
-/// doesn't.
+/// Blocking OK message box with an error icon, owned by `hwnd`. The
+/// owner-less `show_error_message_box` in `platform/windows/mod.rs` would
+/// not do: a box without an owner sits in the normal window band, where it
+/// can end up behind this topmost window, and does not disable it, leaving
+/// room to click the same control again and stack a second box on top.
+/// Focus needs no save and restore here, as in [`confirm_restore_defaults`].
 fn show_owned_error_message_box(hwnd: HWND, title: &str, message: &str) {
     let message_wide = wide(message);
     let title_wide = wide(title);
@@ -1625,15 +1578,11 @@ fn ctlcolor_reply(
 /// The window must be on its way out: nothing may paint with these handles
 /// afterwards.
 ///
-/// This and [`create_settings_window`]'s initial population are the only
-/// two `WINDOW_STATE.borrow_mut()` call sites in this module — see
-/// [`with_window_state`]'s doc comment for why every other reader gets away
-/// with a plain `borrow()`, nested or not. Both callers run with no borrow
-/// live: `WM_DESTROY` is sent synchronously by `DestroyWindow`, which the
-/// `WM_CLOSE` handling calls with no `borrow()` of its own and never nested
-/// under one from further up the stack, and `sink::abandon_window` runs
-/// after the message loop has ended (`create_settings_window`'s is safe for
-/// a different reason — see that function's doc comment).
+/// One of the module's two mutable borrows; [`with_window_state`] has the
+/// rule. Both callers run with no borrow live: `WM_DESTROY` is sent
+/// synchronously by `DestroyWindow`, which the `WM_CLOSE` handling calls
+/// with no borrow of its own and never nested under one, and
+/// `sink::abandon_window` runs after the message loop has ended.
 pub(super) fn release_window_state() {
     WINDOW_STATE.with(|s| {
         if let Some(state) = s.borrow_mut().take() {
@@ -1848,19 +1797,17 @@ thread_local! {
 /// ready to pump messages: complete but still hidden, which
 /// [`present_settings_window`] ends.
 ///
-/// Its `WINDOW_STATE.with(|s| *s.borrow_mut() = Some(state))` below is one
-/// of the two `borrow_mut()` call sites in this module (see
-/// [`with_window_state`]'s doc comment) — safe because no borrow is live
-/// when it runs. `WINDOW_STATE` is reachable throughout creation and holds
-/// `None`: a callback that creation triggers borrows it only for the length
-/// of its own `with_window_state` call, and this function is not called from
-/// inside one.
+/// Storing the state is one of the module's two mutable borrows;
+/// [`with_window_state`] has the rule. No borrow is live when it runs:
+/// `WINDOW_STATE` is reachable throughout creation and holds `None`, a
+/// callback that creation triggers borrows it only for the length of its own
+/// `with_window_state` call, and nothing calls this function from inside one.
 ///
 /// # Errors
 ///
 /// Returns `BrightnessError::WindowsApi` if class registration, text
-/// measurement, placement, or `CreateWindowExW` fails. A failure here means no window and no thread
-/// state was left behind — nothing to unwind.
+/// measurement, placement, or `CreateWindowExW` fails. A failure here means
+/// no window and no thread state was left behind — nothing to unwind.
 pub(super) fn create_settings_window(
     tx: &Sender<BrightnessMessage>,
     snapshot: &SettingsSnapshot,

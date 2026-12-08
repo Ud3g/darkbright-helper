@@ -978,11 +978,9 @@ where
     ///
     /// Read brightness values are authoritative ground truth for every monitor
     /// regardless of generation: a hardware value is true no matter which
-    /// refresh produced it. A value above the hardware floor also clears an
-    /// active sub-zero overlay (unless a set is in flight) — an externally
-    /// raised brightness wins over the software veil. Absence bookkeeping
-    /// (pruning) is gated on the result being current and the enumerated set
-    /// being non-empty.
+    /// refresh produced it. Clearing an overlay and pruning follow, in
+    /// `docs/architecture.md`, "Overlay Reconcile on External Change" and
+    /// "Ghost Pruning".
     // The caller destructures an owned `enumerated: Vec<MonitorId>` straight out
     // of the refresh-result message; taking it by value here avoids an extra
     // borrow indirection even though this function only ever reads it.
@@ -1251,14 +1249,9 @@ where
     }
 
     /// Updates a monitor's overlay window, then re-asserts the settings
-    /// window's topmost position if it is open.
-    ///
-    /// The overlay re-asserts `HWND_TOPMOST` on every update it makes, so a
-    /// settings dialog that only asserted its own topmost position once, at
-    /// open time, would be buried under it by the very next dim keypress —
-    /// defeating the "my screen went dark, let me open Settings" scenario
-    /// this exists for. Every overlay update in the controller must go
-    /// through this wrapper rather than the seam directly.
+    /// window's topmost position if it is open: "Sticky topmost, above the
+    /// overlay." in `docs/architecture.md`. Every overlay update in the
+    /// controller must go through this wrapper rather than the seam directly.
     ///
     /// # Errors
     ///
@@ -1272,11 +1265,8 @@ where
         Ok(())
     }
 
-    /// Applies a relative brightness adjustment.
-    ///
-    /// Determines the target monitor (mouse position), calculates new values,
-    /// shows the OSD immediately with optimistic update, and sends the DDC
-    /// command to the worker thread (non-blocking).
+    /// Applies a relative brightness adjustment, to the monitor under the
+    /// cursor unless `monitor_id` names one.
     ///
     /// # Errors
     ///

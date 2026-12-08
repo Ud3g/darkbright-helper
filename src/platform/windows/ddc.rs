@@ -206,21 +206,16 @@ fn retry_ddc_op<T>(monitor: &str, mut op: impl FnMut() -> Result<T>) -> Result<T
     }
 }
 
-/// Retrieves the current value and maximum value of a VCP feature.
+/// Retrieves a VCP feature (e.g. 0x10 for brightness) as
+/// `(current_value, maximum_value)`. `monitor_label` names the monitor in
+/// retry log lines.
 ///
-/// # Arguments
-///
-/// * `monitor` - The physical monitor handle.
-/// * `monitor_label` - Display name used in retry log lines.
-/// * `vcp_code` - The VCP code to query (e.g., 0x10 for brightness).
-///
-/// # Returns
-///
-/// Returns a tuple containing `(current_value, maximum_value)`.
+/// Blocks: a failing read is attempted up to `DDC_MAX_ATTEMPTS` times in
+/// all, with a delay before each retry, on top of the DDC transactions.
 ///
 /// # Errors
 ///
-/// Returns a `WindowsApi` error if the VCP feature cannot be read.
+/// Returns a `WindowsApi` error if no attempt can read the VCP feature.
 pub fn get_vcp_feature(
     monitor: &PhysicalMonitor,
     monitor_label: &str,
@@ -249,18 +244,15 @@ pub fn get_vcp_feature(
     })
 }
 
-/// Sets the value of a VCP feature.
+/// Sets the value of a VCP feature (e.g. 0x10 for brightness).
+/// `monitor_label` names the monitor in retry log lines.
 ///
-/// # Arguments
-///
-/// * `monitor` - The physical monitor handle.
-/// * `monitor_label` - Display name used in retry log lines.
-/// * `vcp_code` - The VCP code to set (e.g., 0x10 for brightness).
-/// * `value` - The new value to set.
+/// Blocks: a failing write is attempted up to `DDC_MAX_ATTEMPTS` times in
+/// all, with a delay before each retry, on top of the DDC transactions.
 ///
 /// # Errors
 ///
-/// Returns a `WindowsApi` error if the VCP feature cannot be set.
+/// Returns a `WindowsApi` error if no attempt can set the VCP feature.
 pub(crate) fn set_vcp_feature(
     monitor: &PhysicalMonitor,
     monitor_label: &str,
