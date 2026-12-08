@@ -1,30 +1,32 @@
 //! Declarative layout data and geometry for the settings window: control
-//! ids and styles, the [`CONTROLS`] table, DPI scaling, and window
-//! placement. Pure data plus arithmetic — no window handles are created or
-//! mutated here beyond positioning/range-configuring controls that
-//! `window` already created; see `window` for control creation, wiring and
-//! the message loop.
+//! ids and styles, the [`CONTROLS`] table, the dialog font, DPI scaling, and
+//! window placement. Pure data plus arithmetic — no window handles are
+//! created or mutated here beyond range-configuring controls that `window`
+//! already created; see `apply` for positioning them and `window` for control
+//! creation, wiring and the message loop.
+//!
+//! Imports nothing from the other settings files; the settings module's doc
+//! comment says why.
 
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    CLIP_DEFAULT_PRECIS, CreateFontIndirectW, DEFAULT_CHARSET, DEFAULT_QUALITY, FF_SWISS,
+    FONT_WEIGHT, GetMonitorInfoW, HFONT, HMONITOR, LOGFONTW, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromPoint, OUT_DEFAULT_PRECIS, VARIABLE_PITCH,
 };
 use windows::Win32::UI::Controls::{UDACCEL, UDM_SETACCEL, UDM_SETRANGE32};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BeginDeferWindowPos, CB_GETITEMHEIGHT, CB_SETITEMHEIGHT, DeferWindowPos, EndDeferWindowPos,
-    GetCursorPos, GetDlgItem, GetWindowRect, SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SWP_NOCOPYBITS,
-    SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowPos, WINDOW_EX_STYLE, WINDOW_STYLE, WS_BORDER,
-    WS_CAPTION, WS_EX_TOPMOST, WS_GROUP, WS_SYSMENU, WS_TABSTOP,
+    CB_GETITEMHEIGHT, CB_SETITEMHEIGHT, GetCursorPos, GetDlgItem, GetWindowRect, SendMessageW,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WS_BORDER, WS_CAPTION, WS_EX_TOPMOST, WS_GROUP, WS_SYSMENU,
+    WS_TABSTOP,
 };
 
-use crate::core::i18n::{Lang, TextKey};
+use crate::core::i18n::TextKey;
 use crate::core::version::version_string;
 use crate::error::{BrightnessError, Result};
 
-use super::measure::GdiMeasure;
-use super::plan::{Anchor, Col, Plan, plan_layout};
-use super::window::set_text;
+use super::super::font::logfont_face;
 
 /// The style and extended style the settings window is created with. Named
 /// here because the frame arithmetic (`AdjustWindowRectExForDpi`, in both
@@ -40,7 +42,7 @@ pub(super) const SETTINGS_EX_STYLE: WINDOW_EX_STYLE = WS_EX_TOPMOST;
 // 100s = General, 110s = Hotkeys, 120s = On-screen display, 130s = Advanced,
 // 140s = footer. 200+ are decorative (section headers, separators, plain
 // text labels) — never addressed individually outside this module, but each
-// still needs a distinct id: [`apply`] positions every control by
+// still needs a distinct id: `apply::apply` positions every control by
 // `GetDlgItem(hwnd, id)`, which only ever finds the first match, so a shared
 // id would silently move just one control instead of all of them.
 
@@ -208,9 +210,59 @@ const STYLE_DEFPUSHBUTTON: u32 = BS_DEFPUSHBUTTON | WS_TABSTOP.0;
 // Layout Table
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Which of the window's two label columns a row belongs to. The table has
+/// always had two — the hotkey rows put their control at x=170, the spinner
+/// and log rows at x=250 — and they are measured independently so a
+/// translation moves only the one it actually outgrows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Col {
+    A,
+    B,
+}
+
+/// How a control responds when a translation makes surrounding text wider.
+///
+/// The variants together reproduce the authored table exactly for English at
+/// 96 DPI; each one describes what the row does when text around it grows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Anchor {
+    /// A row caption: width is the column's, which is the widest measured
+    /// caption in it.
+    Label(Col),
+    /// A checkbox that occupies the label column: as `Label`, plus the
+    /// indicator and the gap its caption does not get to use.
+    Checkbox(Col),
+    /// The log row's checkbox, which shares its column with the level label
+    /// beside it: it takes only the width its own caption needs, not the
+    /// column's. The whole run it starts accumulates into column B, which is
+    /// why the variant carries no [`Col`].
+    CheckboxRun,
+    /// The log row's level label, right-aligned against the control column.
+    /// Its authored width is a floor, which is what keeps the English row
+    /// where it has always been.
+    InlineLabel,
+    /// A control in the given column: `x` is the column's computed edge, `w`
+    /// as authored.
+    Control(Col),
+    /// As `Control`, but running to the window's right margin.
+    ControlStretch(Col),
+    /// A control that follows another in the same row — a spinner's buttons,
+    /// a unit suffix — keeping its authored offset from the column edge.
+    AfterControl(Col),
+    /// Keeps the authored right margin as the window widens: headers,
+    /// separators, wrapping hints, full-width checkboxes and the footer link
+    /// row.
+    Stretch,
+    /// One of the two footer buttons, in a chain right-aligned against the
+    /// window's margin.
+    FooterButton,
+    /// The version line, which takes whatever the footer buttons leave.
+    FooterFill,
+}
+
 /// One control's window class, style, 96-DPI-baseline geometry and initial
 /// text. `create_controls()` and the layout planner (`plan::plan_layout`,
-/// whose output `apply()` then positions) are the only readers; both walk
+/// whose output `apply::apply` then positions) are the only readers; both walk
 /// [`CONTROLS`] in order, which is also creation order and therefore tab
 /// order (every focusable entry carries `WS_TABSTOP`, and `WS_GROUP` marks
 /// the first tab stop of each visual section).
@@ -234,6 +286,29 @@ pub(super) struct ControlSpec {
 /// Base window client size at 96 DPI (100% scaling); see [`scale_dimension`].
 pub(super) const BASE_WINDOW_WIDTH: i32 = 400;
 pub(super) const BASE_WINDOW_HEIGHT: i32 = 654;
+
+// The painters' text insets, declared with the table because the planner
+// budgets the same pixels.
+
+/// Horizontal gap, in device pixels, between the checkbox glyph and its
+/// label text — matches the spacing a themed checkbox's own default paint
+/// uses. The layout planner reads it too, so the drawable text width it
+/// computes matches what the dark-mode painter actually leaves for the
+/// caption.
+pub(super) const CHECKBOX_TEXT_GAP: i32 = 4;
+
+/// Horizontal inset, in device pixels, between the combo's client edge and
+/// where its text is drawn — matches a native combo's own left margin. The
+/// layout planner reads it too, so the drawable text width it computes
+/// matches what the dark-mode painter actually uses.
+pub(super) const COMBO_TEXT_INSET: i32 = 4;
+
+/// Horizontal padding, in device pixels, between a capture field's client
+/// edge and where `capture::paint_capture` draws text — matches a native
+/// `EDIT` control's own left/right margin. The layout planner reads it too,
+/// so the drawable text width it computes matches what `paint_capture`
+/// actually uses.
+pub(super) const CAPTURE_TEXT_INSET: i32 = 4;
 
 /// Every control in the settings window, at 96-DPI-baseline coordinates, in
 /// visual and creation order. See the module doc comment for why group
@@ -814,9 +889,42 @@ pub(super) fn scale_dimension(px: i32, dpi: u32) -> i32 {
 /// inch; the DPI-baseline geometry above and font sizing use different
 /// reference units for that reason).
 #[must_use]
-pub(super) fn font_height_for_dpi(point_size: i32, dpi: u32) -> i32 {
+fn font_height_for_dpi(point_size: i32, dpi: u32) -> i32 {
     let scaled = i64::from(point_size) * i64::from(dpi) / 72;
     -i32::try_from(scaled).unwrap_or(point_size)
+}
+
+/// Base UI font point size at 96 DPI; see [`font_height_for_dpi`].
+const BASE_FONT_POINT_SIZE: i32 = 9;
+
+/// Builds a font in `face` at `dpi` with the given `weight` (`FW_NORMAL` for
+/// every control, `FW_BOLD` for the four section-header labels — a plain
+/// `WM_SETFONT` with the regular font would render "bold" labels as
+/// ordinary text, defeating the group-box-caption substitute the settings
+/// module's doc comment describes). `face` is `font::ui_face`'s answer for
+/// the window's language.
+///
+/// Here rather than in `window` because the measurer builds its fonts from
+/// the same recipe: a width measured in any other font would not be the
+/// width the window draws.
+pub(super) fn build_font(dpi: u32, weight: FONT_WEIGHT, face: &str) -> HFONT {
+    let logfont = LOGFONTW {
+        lfHeight: font_height_for_dpi(BASE_FONT_POINT_SIZE, dpi),
+        lfWeight: i32::try_from(weight.0).unwrap_or(400),
+        lfCharSet: DEFAULT_CHARSET,
+        lfOutPrecision: OUT_DEFAULT_PRECIS,
+        lfClipPrecision: CLIP_DEFAULT_PRECIS,
+        lfQuality: DEFAULT_QUALITY,
+        lfPitchAndFamily: VARIABLE_PITCH.0 | FF_SWISS.0,
+        lfFaceName: logfont_face(face),
+        ..Default::default()
+    };
+
+    let font = unsafe { CreateFontIndirectW(&raw const logfont) };
+    if font.is_invalid() {
+        log::warn!("CreateFontIndirectW failed; settings controls fall back to the system font");
+    }
+    font
 }
 
 /// Extracts the new DPI from a `WM_DPICHANGED` `wParam`: the low word is the
@@ -839,155 +947,6 @@ pub(super) fn dpi_from_wparam(wparam: usize) -> u32 {
 #[must_use]
 pub(super) fn version_label() -> String {
     format!("v{}", version_string())
-}
-
-/// How [`apply`] places each control, in the batch and in the fallback alike.
-///
-/// `SWP_NOCOPYBITS` makes every moved or resized control repaint whole.
-/// Without it Windows keeps a widened control's old pixels and repaints only
-/// the strip it gained, and a control may have redrawn in a new font before
-/// it gets its new size: a label that wrapped in the old width (the version
-/// line, whose Latin text runs wider in the Chinese and Korean faces) then
-/// shows a gap where the wrapped part should be.
-const PLACE_FLAGS: SET_WINDOW_POS_FLAGS =
-    SET_WINDOW_POS_FLAGS(SWP_NOZORDER.0 | SWP_NOACTIVATE.0 | SWP_NOCOPYBITS.0);
-
-/// Positions every control from `plan`, in one batch.
-///
-/// `SWP_NOZORDER` on every call is load-bearing rather than a default:
-/// z-order is tab order in this window (creation order, see [`CONTROLS`]),
-/// so a reordering here would silently change which control Tab reaches
-/// next, with nothing to catch it.
-///
-/// A lost `HDWP` from either `BeginDeferWindowPos` or `DeferWindowPos`
-/// discards the whole batch, and at creation — where every control is still
-/// at (0,0,0,0) — that would be a blank window. The per-control fallback
-/// degrades one control at a time instead, matching how the rest of this
-/// module fails.
-///
-/// Also sets the captions the planner pre-wrapped.
-pub(super) fn apply(hwnd: HWND, plan: &Plan) {
-    if !apply_batched(hwnd, plan) {
-        apply_individually(hwnd, plan);
-    }
-    for (id, text) in &plan.prewrapped {
-        set_text(hwnd, *id, text);
-    }
-}
-
-/// Queues every move into one `HDWP`. Returns `false` if the batch was lost
-/// at any point, in which case nothing has moved and the caller falls back.
-fn apply_batched(hwnd: HWND, plan: &Plan) -> bool {
-    let count = i32::try_from(plan.controls.len()).unwrap_or(0);
-    let Ok(mut hdwp) = (unsafe { BeginDeferWindowPos(count) }) else {
-        log::warn!("BeginDeferWindowPos failed; positioning settings controls individually");
-        return false;
-    };
-    for placed in &plan.controls {
-        let Ok(child) = (unsafe { GetDlgItem(Some(hwnd), i32::from(placed.id)) }) else {
-            continue;
-        };
-        match unsafe {
-            DeferWindowPos(
-                hdwp,
-                child,
-                None,
-                placed.x,
-                placed.y,
-                placed.w,
-                placed.h,
-                PLACE_FLAGS,
-            )
-        } {
-            Ok(next) => hdwp = next,
-            Err(e) => {
-                log::warn!(error:% = e; "DeferWindowPos failed; positioning settings controls individually");
-                return false;
-            }
-        }
-    }
-    if let Err(e) = unsafe { EndDeferWindowPos(hdwp) } {
-        log::warn!(error:% = e; "EndDeferWindowPos failed; positioning settings controls individually");
-        return false;
-    }
-    true
-}
-
-/// One `SetWindowPos` per control, for when the batched pass lost its
-/// `HDWP`.
-fn apply_individually(hwnd: HWND, plan: &Plan) {
-    for placed in &plan.controls {
-        let Ok(child) = (unsafe { GetDlgItem(Some(hwnd), i32::from(placed.id)) }) else {
-            continue;
-        };
-        unsafe {
-            let _ = SetWindowPos(
-                child,
-                None,
-                placed.x,
-                placed.y,
-                placed.w,
-                placed.h,
-                PLACE_FLAGS,
-            );
-        }
-    }
-}
-
-/// Measures `lang`'s captions, plans the layout for `dpi`, applies it, and
-/// resizes the window's client area to match.
-///
-/// Creation does not call this — it plans before `CreateWindowExW` so the
-/// window is never the wrong size, not even for a frame. `WM_DPICHANGED`
-/// and a language change do, because both invalidate every measurement.
-pub(super) fn relayout(hwnd: HWND, dpi: u32, lang: Lang) {
-    let Some(mut measure) = GdiMeasure::new(dpi, lang) else {
-        log::warn!(dpi; "No measurement context; leaving the settings layout as it is");
-        return;
-    };
-    let plan = plan_layout(lang, dpi, &version_label(), &mut measure);
-    apply(hwnd, &plan);
-    resize_client(hwnd, &plan);
-}
-
-/// Grows or shrinks the window's frame to hold `plan`'s client area, without
-/// moving it.
-///
-/// Never moving is deliberate and covers both callers: a DPI change arrives
-/// with a position Windows suggested and the handler has already applied,
-/// and a language change must leave a window the user dragged exactly where
-/// they put it. The one place that chooses a position is the initial
-/// placement, which runs before the window exists.
-fn resize_client(hwnd: HWND, plan: &Plan) {
-    let mut rect = RECT {
-        left: 0,
-        top: 0,
-        right: plan.client_w,
-        bottom: plan.client_h,
-    };
-    if let Err(e) = unsafe {
-        AdjustWindowRectExForDpi(
-            &raw mut rect,
-            SETTINGS_STYLE,
-            false,
-            SETTINGS_EX_STYLE,
-            plan.dpi,
-        )
-    } {
-        log::warn!(error:% = e; "AdjustWindowRectExForDpi failed; leaving the settings frame size alone");
-        return;
-    }
-    unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            None,
-            0,
-            0,
-            rect.right - rect.left,
-            rect.bottom - rect.top,
-            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-        );
-    }
 }
 
 /// One spinner's valid range and the id of the up-down control it belongs
@@ -1110,7 +1069,7 @@ pub(super) fn configure_updowns(hwnd: HWND) {
 /// system-default sizing for the font just applied — `default_closed - default_item`
 /// — rather than assumed as a constant: that stays correct across DPI and
 /// visual-style versions instead of encoding today's measured pixel count.
-/// Call once after [`layout`] has positioned both controls (creation, and
+/// Call once after `apply::apply` has positioned both controls (creation, and
 /// again whenever the fonts are rebuilt: on `WM_DPICHANGED`, and on a switch
 /// to a language drawn in another face) so the reference edit's rect already
 /// reflects the current DPI and font.

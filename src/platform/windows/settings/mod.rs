@@ -20,17 +20,25 @@
 //! Control wiring is instant-apply (see [`window`]'s "Control Wiring"
 //! section) including hotkey capture (see [`capture`]). Declarative layout
 //! data and geometry (control ids, styles, the [`layout::CONTROLS`] table,
-//! DPI scaling, window placement) lives in [`layout`]; every text and
-//! system-metric measurement the layout needs — the only code here that
-//! touches a device context — lives in [`measure`]; the hotkey capture
-//! control is its own self-contained window class in [`capture`]; every
-//! control's dark-mode painting (custom draw, window subclassing, the
-//! `WM_CTLCOLOR*` colour table) lives in [`dark`]; the panic guard all five
-//! callbacks run under — a panic in one closes the window instead of
-//! aborting the app — lives in [`guard`]; everything else — window
-//! creation, control wiring, the message loop and the `SettingsSink` seam —
-//! lives in [`window`].
+//! the dialog font, DPI scaling, window placement) lives in [`layout`]; every
+//! text and system-metric measurement the layout needs — the only code here
+//! that touches a device context — lives in [`measure`]; [`plan`] turns the
+//! table plus those measurements into positioned rectangles, and [`apply`]
+//! puts a plan onto the live controls; the hotkey capture control is its own
+//! self-contained window class in [`capture`]; every control's dark-mode
+//! painting (custom draw, window subclassing, the `WM_CTLCOLOR*` colour
+//! table) lives in [`dark`]; the panic guard all five callbacks run under —
+//! a panic in one closes the window instead of aborting the app — lives in
+//! [`guard`]; everything else — window creation, control wiring, the message
+//! loop and the `SettingsSink` seam — lives in [`window`].
+//!
+//! Imports run one way through the layout files: [`layout`] names none of its
+//! siblings, [`measure`] only [`layout`], [`plan`] only those two. The
+//! planner can therefore be read, and its CI layout gate changed, without
+//! the window code; a new import from [`window`], [`dark`] or [`capture`]
+//! into one of the three gives that up.
 
+mod apply;
 mod capture;
 mod dark;
 mod guard;

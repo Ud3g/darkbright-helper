@@ -31,7 +31,7 @@ use crate::core::state::{BrightnessMessage, SettingChange};
 use super::super::hotkey::{bindings_conflict, hotkey_string, parse_hotkey};
 use super::dark;
 use super::guard;
-use super::layout::{ID_HK_DOWN, ID_HK_ERROR, ID_HK_UP};
+use super::layout::{CAPTURE_TEXT_INSET, ID_HK_DOWN, ID_HK_ERROR, ID_HK_UP};
 use super::window::{
     HotkeyStatusTone, get_text, post_change, send_message, set_text, wide, window_strings,
     window_text, with_window_state,
@@ -521,13 +521,6 @@ fn handle_capture_getdlgcode(hwnd: HWND, lparam: LPARAM) -> u32 {
     }
     code
 }
-
-/// Horizontal padding, in device pixels, between the control's client edge
-/// and where [`paint_capture`] draws text — matches a native `EDIT`
-/// control's own left/right margin. The layout planner reads it too, so the
-/// drawable text width it computes matches what [`paint_capture`] actually
-/// uses.
-pub(super) const CAPTURE_TEXT_INSET: i32 = 4;
 
 /// UTF-16 encoding for `DrawTextW`, deliberately without [`wide`]'s
 /// NUL terminator: `DrawTextW` takes an explicit slice length, and drawing

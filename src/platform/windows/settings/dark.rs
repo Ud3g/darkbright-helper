@@ -64,9 +64,9 @@ use windows::core::{PCWSTR, w};
 use super::super::theme;
 use super::guard;
 use super::layout::{
-    CONTROLS, ID_AUTOSTART, ID_HK_ERROR, ID_HK_HINT, ID_INACT_CHECK, ID_INACT_EDIT, ID_INTERCEPT,
-    ID_LOG_CHECK, ID_LOG_HINT, ID_OSD_OPACITY_EDIT, ID_OSD_TIMEOUT_EDIT, ID_RESYNC_CHECK,
-    ID_RESYNC_EDIT, ID_STEP_EDIT, ID_VERSION,
+    CHECKBOX_TEXT_GAP, COMBO_TEXT_INSET, CONTROLS, ID_AUTOSTART, ID_HK_ERROR, ID_HK_HINT,
+    ID_INACT_CHECK, ID_INACT_EDIT, ID_INTERCEPT, ID_LOG_CHECK, ID_LOG_HINT, ID_OSD_OPACITY_EDIT,
+    ID_OSD_TIMEOUT_EDIT, ID_RESYNC_CHECK, ID_RESYNC_EDIT, ID_STEP_EDIT, ID_VERSION,
 };
 use super::window::{HotkeyStatusTone, WindowState, window_text, with_window_state};
 
@@ -592,12 +592,6 @@ fn brush_lresult(brush: HBRUSH) -> LRESULT {
 // text via a plain SetTextColor + DrawTextW, then CDRF_SKIPDEFAULT tells the
 // control not to paint anything itself afterward.
 
-/// Horizontal gap, in device pixels, between the checkbox glyph and its
-/// label text — matches the spacing a themed checkbox's own default paint
-/// uses. The layout planner reads it too, so the drawable text width it
-/// computes matches what this painter actually leaves for the caption.
-pub(super) const CHECKBOX_TEXT_GAP: i32 = 4;
-
 /// Whether `id` is one of the five checkboxes whose label needs hand-painting.
 #[must_use]
 pub(super) fn is_checkbox_id(id: u16) -> bool {
@@ -827,12 +821,6 @@ pub(super) fn paint_edit_border(hwnd: HWND) {
 
 /// Subclass id for the log-level combo; see [`EDIT_SUBCLASS_ID`].
 const COMBO_SUBCLASS_ID: usize = 2;
-
-/// Horizontal inset, in device pixels, between the combo's client edge and
-/// where its text is drawn — matches a native combo's own left margin. The
-/// layout planner reads it too, so the drawable text width it computes
-/// matches what this painter actually uses.
-pub(super) const COMBO_TEXT_INSET: i32 = 4;
 
 /// Installs the log-level combo's dark-mode painting subclass. Called once at
 /// control creation; like the edits' subclass it checks the live dark flag on
@@ -1357,7 +1345,7 @@ fn draw_spin_button(hdc: HDC, rect: RECT, points_up: bool) {
 /// Half-width of the arrow glyph triangle, scaled to whichever half of the
 /// updown control (up or down) is smaller — keeps the glyph proportionate
 /// across DPI without needing its own DPI plumbing, since the button rect
-/// it is drawn into is already DPI-scaled by `apply()`, from the layout
+/// it is drawn into is already DPI-scaled by `apply::apply`, from the layout
 /// planner's output.
 #[must_use]
 fn arrow_half_width(rect: RECT) -> i32 {

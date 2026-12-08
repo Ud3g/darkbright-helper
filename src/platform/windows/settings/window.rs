@@ -1,6 +1,7 @@
 //! Settings window creation, control wiring and the message loop. The
-//! declarative layout data (control ids, styles, geometry) lives in
-//! [`super::layout`]; the hotkey capture control is [`super::capture`].
+//! declarative layout data (control ids, styles, geometry, the dialog font)
+//! lives in [`super::layout`]; the hotkey capture control is
+//! [`super::capture`].
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -9,9 +10,8 @@ use std::sync::{Arc, OnceLock};
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CLIP_DEFAULT_PRECIS, COLOR_BTNFACE, COLOR_WINDOW, CreateFontIndirectW, DEFAULT_CHARSET,
-    DEFAULT_QUALITY, DeleteObject, FF_SWISS, FONT_WEIGHT, FW_BOLD, FW_NORMAL, GetSysColorBrush,
-    HFONT, InvalidateRect, LOGFONTW, OUT_DEFAULT_PRECIS, VARIABLE_PITCH,
+    COLOR_BTNFACE, COLOR_WINDOW, DeleteObject, FW_BOLD, FW_NORMAL, GetSysColorBrush, HFONT,
+    InvalidateRect,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
@@ -48,10 +48,11 @@ use crate::core::i18n::{
 use crate::core::state::{BrightnessMessage, SettingChange, SettingsSnapshot};
 use crate::error::{BrightnessError, Result};
 
-use super::super::font::{logfont_face, ui_face};
+use super::super::font::ui_face;
 use super::super::{
     autostart, hwnd_from_isize, hwnd_to_isize, last_error_as_brightness_error, load_app_icon,
 };
+use super::apply::{apply, relayout};
 use super::capture::capture_wnd_proc;
 use super::dark;
 use super::guard;
@@ -60,9 +61,8 @@ use super::layout::{
     ID_INACT_EDIT, ID_INACT_UPDOWN, ID_INTERCEPT, ID_LANGUAGE, ID_LINK_CONFIG, ID_LOG_CHECK,
     ID_LOG_LEVEL, ID_OSD_OPACITY_EDIT, ID_OSD_TIMEOUT_EDIT, ID_RESTORE, ID_RESYNC_CHECK,
     ID_RESYNC_EDIT, ID_RESYNC_UPDOWN, ID_STEP_EDIT, ID_VERSION, RANGE_SPECS, RangeSpec,
-    SETTINGS_EX_STYLE, SETTINGS_STYLE, apply, compute_placement, configure_combo_height,
-    configure_updowns, dpi_from_wparam, font_height_for_dpi, is_section_header, relayout,
-    target_monitor, version_label,
+    SETTINGS_EX_STYLE, SETTINGS_STYLE, build_font, compute_placement, configure_combo_height,
+    configure_updowns, dpi_from_wparam, is_section_header, target_monitor, version_label,
 };
 use super::measure::GdiMeasure;
 use super::plan::plan_layout;
@@ -217,39 +217,6 @@ fn ensure_capture_class_registered() -> Result<PCWSTR> {
         })?;
 
     Ok(CAPTURE_CLASS_NAME)
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Fonts
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Base UI font point size at 96 DPI; see [`font_height_for_dpi`].
-const BASE_FONT_POINT_SIZE: i32 = 9;
-
-/// Builds a font in `face` at `dpi` with the given `weight` (`FW_NORMAL` for
-/// every control, `FW_BOLD` for the four section-header labels — a plain
-/// `WM_SETFONT` with the regular font would render "bold" labels as
-/// ordinary text, defeating the group-box-caption substitute the module doc
-/// comment describes). `face` is [`ui_face`]'s answer for the window's
-/// language.
-pub(super) fn build_font(dpi: u32, weight: FONT_WEIGHT, face: &str) -> HFONT {
-    let logfont = LOGFONTW {
-        lfHeight: font_height_for_dpi(BASE_FONT_POINT_SIZE, dpi),
-        lfWeight: i32::try_from(weight.0).unwrap_or(400),
-        lfCharSet: DEFAULT_CHARSET,
-        lfOutPrecision: OUT_DEFAULT_PRECIS,
-        lfClipPrecision: CLIP_DEFAULT_PRECIS,
-        lfQuality: DEFAULT_QUALITY,
-        lfPitchAndFamily: VARIABLE_PITCH.0 | FF_SWISS.0,
-        lfFaceName: logfont_face(face),
-        ..Default::default()
-    };
-
-    let font = unsafe { CreateFontIndirectW(&raw const logfont) };
-    if font.is_invalid() {
-        log::warn!("CreateFontIndirectW failed; settings controls fall back to the system font");
-    }
-    font
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2439,7 +2406,7 @@ mod tests {
     use std::sync::mpsc::{Receiver, channel};
 
     use windows::Win32::Foundation::POINT;
-    use windows::Win32::Graphics::Gdi::GetObjectW;
+    use windows::Win32::Graphics::Gdi::{GetObjectW, LOGFONTW};
     use windows::Win32::UI::Controls::{
         LHITTESTINFO, LIF_ITEMINDEX, LIF_STATE, LIS_FOCUSED, LITEM, LM_GETITEM, LM_HITTEST,
     };
