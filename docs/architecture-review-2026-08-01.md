@@ -330,18 +330,18 @@ should be one pass over that module even though they are separate defects.
 | #  | ID     | Issue (anchor)                                                                | Severity  | Cx   | Clarity        | Open decision |
 |----|--------|-------------------------------------------------------------------------------|-----------|------|----------------|---------------|
 | 1  | C1     | Top-level tray window + handle `TaskbarCreated`; re-add icon **and** warning state (`tray.rs:920`) | Critical  | M    | Mostly clear   | ✅ resolved 2026-10-17 — plus DPI rebroadcast, UIPI filter, `WM_CLOSE` → shutdown |
-| 2  | I3     | Let the owner destroy the usage window, not its own wnd_proc (`usage.rs:95`)   | Important | S    | Mostly clear   | — |
-| 3  | I2     | Scale the usage window for DPI; set a font; centre on the cursor's monitor (`usage.rs:151`) | Important | S    | Mostly clear   | Which monitor to centre on |
+| 2  | I3     | Let the owner destroy the usage window, not its own wnd_proc (`usage.rs:95`)   | Important | S    | Mostly clear   | ✅ obsolete 2026-08-29 — the usage window is gone, the tray menu teaches the hotkeys instead (#11) |
+| 3  | I2     | Scale the usage window for DPI; set a font; centre on the cursor's monitor (`usage.rs:151`) | Important | S    | Mostly clear   | Which monitor to centre on — ✅ obsolete 2026-08-29 with the usage window (#11) |
 | 4  | I4     | Daisy-chained physical monitors collapse onto one `MonitorId` (`ddc_worker.rs:178`) | Important | XS–M | Needs decision | Log-and-document vs. represent it in `MonitorId` |
 | 5  | I1     | `TrayIcon`/`PowerEventListener` `Drop` unreachable on every exit (`tray.rs:1033`) | Important | S    | Needs decision | Shutdown handshake vs. explicit teardown + delete the `Drop`s — ✅ tray half resolved 2026-10-17 (explicit teardown); power/hotkey halves open |
-| 6  | HYG-1  | `cargo fmt --check` fails on a stray blank line (`config.rs:1099`)             | Cosmetic  | XS   | Clear          | — |
-| 7  | DOC-6  | Mark rows 18/19 resolved in the 2026-07-26 review                             | Cosmetic  | XS   | Clear          | — |
+| 6  | HYG-1  | `cargo fmt --check` fails on a stray blank line (`config.rs:1099`)             | Cosmetic  | XS   | Clear          | ✅ resolved — the tree passes `cargo fmt --all -- --check`, which CI gates |
+| 7  | DOC-6  | Mark rows 18/19 resolved in the 2026-07-26 review                             | Cosmetic  | XS   | Clear          | ✅ resolved 2026-12-08 |
 | 8  | TRAY-1 | `NIM_SETVERSION` missing, so `NIF_SHOWTIP` is inert (`tray.rs:556`)            | Cosmetic  | XS   | Clear          | ✅ resolved 2026-10-17 — `NOTIFYICON_VERSION_4`, re-selected after every add |
 | 9  | TRAY-2 | Icon AND mask built from undefined `CreateBitmap` bits (`tray.rs:454`)         | Cosmetic  | XS   | Clear          | ✅ resolved 2026-10-17 — mask derived from alpha |
 | 10 | TRAY-3 | `SetForegroundWindow` on a message-only window (`tray.rs:679`)                 | Cosmetic  | XS   | Clear          | Subsumed by row 1 — ✅ resolved with it |
-| 11 | HK-1   | `Display for ParsedHotkey` renders letters/digits as "Unknown" (`hotkey.rs:457`) | Cosmetic  | XS   | Clear          | — |
+| 11 | HK-1   | `Display for ParsedHotkey` renders letters/digits as "Unknown" (`hotkey.rs:457`) | Cosmetic  | XS   | Clear          | ✅ resolved 2026-08-30 — letters and digits are in the key-name table (`492eb8c`) |
 | 12 | DEP-4  | Trim `env_logger` default features; drops the regex chain (`Cargo.toml:46`)    | Cosmetic  | S    | Mostly clear   | Accept the `RUST_LOG` regex-filter loss — ✅ resolved 2026-11-28 — `regex` feature off, executable about 1 MB smaller; `jiff` stays, the timestamps need it |
-| 13 | DOC-2  | _(carried)_ Reconcile the `monitors` round-trip claim with `MonitorConfig`     | Cosmetic  | S    | Mostly clear   | Loosen the type vs. soften the doc |
+| 13 | DOC-2  | _(carried)_ Reconcile the `monitors` round-trip claim with `MonitorConfig`     | Cosmetic  | S    | Mostly clear   | Loosen the type vs. soften the doc — ✅ resolved 2026-12-07 — the type was loosened: a key the app has no field for is kept through every save (#126) |
 | 14 | DEP-2  | _(carried)_ Confirm `winres` upstream; swap to `winresource` or pin-note       | Cosmetic  | S    | Needs decision | Requires a crates.io check first |
 
 **One lesson this cycle offers the next.** C1 is the strongest argument yet for treating a fixed bug

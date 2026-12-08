@@ -14,6 +14,8 @@ history lives in the git log.
 - An internal error in the settings window now closes only that window.
   Hotkeys, OSD and dimming keep working, and Settings can be opened again
   from the tray. Before, such an error ended the whole app.
+- If the OSD window cannot be created at startup, a message box now says so.
+  Before, the app ended without a word.
 
 ## [0.14.0] — 2026-12-04
 

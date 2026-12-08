@@ -3,8 +3,8 @@
 //! The app sends nothing. It builds a link to the repository's "Hardware
 //! reports" discussion category with title and text already filled in, and
 //! the shell opens that link in the browser; whether anything is submitted is
-//! the user's decision there. See `docs/architecture.md` §13, "Hardware
-//! Report".
+//! the user's decision there. See "Hardware Report" in
+//! `docs/architecture.md`.
 
 /// One identified monitor as a hardware report lists it.
 ///

@@ -697,8 +697,8 @@ pub(super) fn window_strings() -> &'static Strings {
 // A plain CreateWindowExW top-level gets none of a dialog manager's focus
 // bookkeeping, so the functions below do it by hand: save the focused child
 // on deactivate, restore it (or fall back to the first tab stop) on
-// reactivate, and self-heal on WM_SETFOCUS. See docs/architecture.md §14,
-// "Focus save/restore", for why focus would otherwise get stuck.
+// reactivate, and self-heal on WM_SETFOCUS. See "Focus save/restore" in
+// docs/architecture.md for why focus would otherwise get stuck.
 
 /// Whether `hwnd` is a live, focusable child of `state.hwnd` — still a real
 /// window, still a descendant, and not disabled. A handle saved earlier in
@@ -1060,8 +1060,8 @@ fn hotkey_status_tone(msg: u32) -> HotkeyStatusTone {
 // ─────────────────────────────────────────────────────────────────────────────
 // Control Wiring (Instant Apply)
 // ─────────────────────────────────────────────────────────────────────────────
-// Instant apply, debounce-persisted by the controller — see
-// docs/architecture.md §14, "Instant apply, debounced saves". The hotkey
+// Instant apply, debounce-persisted by the controller — see "Instant apply,
+// debounced saves" in docs/architecture.md. The hotkey
 // capture fields (`ID_HK_UP`/`ID_HK_DOWN`) are wired separately, in the
 // "Hotkey Capture Control" section below (their own custom-drawn window
 // class, not one of the controls this section applies to). The two explainer

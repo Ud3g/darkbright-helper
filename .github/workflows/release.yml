@@ -77,7 +77,7 @@ jobs:
       # an unresolvable (or newly introduced, unaccepted) license into a
       # release failure instead of silently incomplete attribution.
       - name: Generate third-party license notices
-        run: cargo about generate --fail -o THIRD-PARTY-NOTICES.html about.hbs
+        run: cargo about generate --locked --fail -o THIRD-PARTY-NOTICES.html about.hbs
 
       - name: Package release zip
         run: |

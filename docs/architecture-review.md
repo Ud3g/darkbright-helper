@@ -718,11 +718,11 @@ Row 2 is therefore a standalone controller-side change, not the second half of r
 | 12 | DOC-3 | Add `panic_hook.rs` to the module tree                                  | Cosmetic  | XS | Clear        | ✅ resolved `59e29e5` |
 | 13 | DOC-4 | Fix `MonitorState` sample drift in architecture.md + CLAUDE.md          | Cosmetic  | XS | Clear        | ✅ resolved `5c8a653` + `59e29e5` — CLAUDE.md drifted on three fields, not one |
 | 14 | DOC-5 | Mark "Automated testing suite" partially implemented                    | Cosmetic  | XS | Clear        | ✅ resolved `59e29e5` — names what CI structurally cannot cover |
-| 15 | DOC-2 | Reconcile the `monitors` round-trip claim with `MonitorConfig`           | Cosmetic  | S  | Mostly clear | Loosen the type vs. soften the doc |
+| 15 | DOC-2 | Reconcile the `monitors` round-trip claim with `MonitorConfig`           | Cosmetic  | S  | Mostly clear | Loosen the type vs. soften the doc — ✅ resolved 2026-12-07 — the type was loosened: a key the app has no field for is kept through every save (#126) |
 | 16 | UX-3  | Decide and record the hand-rolled-vs-crates question; drop the scratch   | Cosmetic  | XS | Needs decision | ✅ resolved `df1992b` — file deleted, no note kept; six months of opposite-direction work were the decision |
 | 17 | DEP-2 | Confirm `winres` upstream status; swap to `winresource` or pin-note      | Cosmetic  | S  | Needs decision | Requires a crates.io check first |
-| 18 | DEP-1 | Add Dependabot (weekly, grouped, PRs only)                              | Cosmetic  | XS | Mostly clear | — |
-| 19 | STR-1 | Fold `DdcSupervisor` onto `RespawnGate`; test the real wiring            | Cosmetic  | S  | Clear        | — |
+| 18 | DEP-1 | Add Dependabot (weekly, grouped, PRs only)                              | Cosmetic  | XS | Mostly clear | ✅ resolved `a9726c4` |
+| 19 | STR-1 | Fold `DdcSupervisor` onto `RespawnGate`; test the real wiring            | Cosmetic  | S  | Clear        | ✅ resolved `c7445ae` |
 | 20 | UX-1  | One sentence on config snapshots / no live reload                       | Cosmetic  | XS | Clear        | ✅ resolved `59e29e5` |
 | 21 | UX-2  | Checksum in the release body                                            | Cosmetic  | XS | Clear        | ✅ resolved `59e29e5` — untested until the first tag |
 | 22 | STR-2 | Give the two no-assert tests assertions or delete them                   | Cosmetic  | XS | Clear        | ✅ resolved `59e29e5` — three, not two; all three kept and given assertions |

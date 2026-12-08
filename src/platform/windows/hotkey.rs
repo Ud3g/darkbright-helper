@@ -721,7 +721,7 @@ impl HotkeyManager {
             //
             // Both exit paths are logged: this thread is the app's primary
             // input, and the main loop's liveness check restarts it — see
-            // docs/architecture.md §12, "Hotkey thread liveness".
+            // "Hotkey thread liveness" in docs/architecture.md.
             loop {
                 let ret = GetMessageW(&raw mut msg, None, 0, 0).0;
                 if ret == 0 {
@@ -1566,6 +1566,7 @@ mod tests {
         assert!(bindings_conflict("Ctrl+Shift+Up", "shift+control+up"));
         assert!(bindings_conflict("Ctrl+B", "ctrl+b"));
         assert!(!bindings_conflict("Ctrl+Shift+Up", "Ctrl+Shift+Down"));
+        assert!(!bindings_conflict("Ctrl+Up", "Ctrl+Shift+Up"));
         assert!(!bindings_conflict("garbage", "Ctrl+Shift+Up"));
     }
 
