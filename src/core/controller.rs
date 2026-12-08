@@ -714,10 +714,11 @@ where
     /// hotkey thread's most recent posted operation.
     ///
     /// An ack that arrives with nothing pending, or whose `op` does not match
-    /// the operation actually pending, is stale — the watchdog's ack deadline
-    /// has already passed and either reverted the config (a failed rebind) or
-    /// simply moved on (suspend/resume), so the thread's actual registration
-    /// state is no longer knowable from here. Adopting a late success as
+    /// the operation actually pending, is stale. With nothing pending, the
+    /// watchdog's ack deadline has already passed and either reverted the
+    /// config (a failed rebind) or simply moved on (suspend/resume), so the
+    /// thread's actual registration state is no longer knowable from here.
+    /// Adopting a late success as
     /// ground truth would leave `config` on the old binding while the thread
     /// believes it registered the new one, silently diverged with no warning
     /// left to say so; a late failure would show a second, different error
@@ -725,10 +726,12 @@ where
     /// change nothing and let the dialog's own next rebind (which re-posts
     /// both bindings) resolve any divergence deterministically.
     ///
-    /// The `op` check is defense in depth, not the primary guard against a
-    /// mismatched ack — the hotkey-thread side is responsible for never
-    /// posting one for an operation the main thread didn't ask for — but the
-    /// protocol should not depend on the producer being perfect either.
+    /// A non-matching `op` is the ack of an operation that a newer post has
+    /// superseded, and it arrives in ordinary use: every post overwrites the
+    /// pending slot, so after a capture's suspend and the rebind that follows
+    /// it, the suspend's ack finds the rebind pending. The `op` check is the
+    /// primary guard that keeps such an ack from resolving the newer
+    /// operation.
     ///
     /// A successful rebind is otherwise a recovery signal: it clears
     /// `hotkeys_degraded` even if an earlier attempt had set it, because a
@@ -1275,9 +1278,11 @@ where
     /// # Errors
     ///
     /// Returns an error if the target monitor cannot be resolved or is
-    /// unknown, or if an OSD/overlay update fails. An OSD failure after the
-    /// optimistic update is logged and skipped instead of propagated, so the
-    /// dispatched DDC set never dangles without a command in flight.
+    /// unknown, or if the OSD update fails when the adjustment changes
+    /// nothing. A failed overlay update is reverted and reported as handled.
+    /// An OSD failure after the optimistic update is logged and skipped
+    /// instead of propagated, so the dispatched DDC set never dangles without
+    /// a command in flight.
     fn handle_adjust(
         &mut self,
         monitor_id: Option<MonitorId>,

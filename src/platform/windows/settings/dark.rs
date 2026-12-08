@@ -369,8 +369,8 @@ fn redraw_all(hwnd: HWND) {
 /// `WM_NCPAINT` to each control directly is what actually runs its paint
 /// code.
 ///
-/// `wParam` 1 is the documented stand-in for "the entire frame is invalid".
-/// That is exactly what a dark control hand-paints, and in light mode the
+/// `wParam` 1 is the conventional stand-in for "the entire frame is invalid";
+/// Microsoft's `WM_NCPAINT` page describes only a region handle. That is exactly what a dark control hand-paints, and in light mode the
 /// same value is forwarded on to the default frame painter, which restores
 /// the plain `WS_BORDER` look — so this call is correct in both themes and
 /// needs no theme check of its own.
@@ -791,8 +791,8 @@ unsafe extern "system" fn edit_border_subclass_proc(
 /// numeric edits' `WM_NCPAINT` subclass below and the hotkey capture
 /// control's own `WM_NCPAINT` handling (`capture.rs`) — both classes carry
 /// plain `WS_BORDER`, which `DefWindowProcW`/`DefSubclassProc` paints in
-/// `COLOR_WINDOWFRAME` (black in both themes and invisible on this
-/// window's dark background), and neither is themed (see the module doc
+/// `COLOR_WINDOWFRAME` (measured as 100, 100, 100 in both themes, not the
+/// palette's [`DARK_BORDER`]), and neither is themed (see the module doc
 /// comment for why the edits are not; the capture control has no
 /// visual-style association to begin with, being a custom window class).
 pub(super) fn paint_edit_border(hwnd: HWND) {

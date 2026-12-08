@@ -140,12 +140,13 @@ static REGISTER_CAPTURE_CLASS_ONCE: OnceLock<Result<()>> = OnceLock::new();
 /// Registers the hotkey capture control's window class exactly once.
 /// `CS_HREDRAW | CS_VREDRAW` matches every other custom-draw window in this
 /// crate ([`osd.rs`](super::super::osd)): the control's whole client area is text,
-/// so any resize (a later DPI-change task) must repaint it fully rather than
+/// so any resize (a DPI change, for one) must repaint it fully rather than
 /// keeping stale pixels in a corner GDI didn't think needed erasing. The
 /// class background brush is `COLOR_WINDOW` (the same white/themed-window
-/// colour a real `EDIT` control paints), so `WM_ERASEBKGND`'s default
-/// handling alone gets the backdrop right; [`paint_capture`] only ever draws
-/// text and the focus rectangle on top of it.
+/// colour a real `EDIT` control paints), so in light mode `WM_ERASEBKGND`'s
+/// default handling alone gets the backdrop right; in dark mode the
+/// control's own erase handler paints the fill instead. [`paint_capture`]
+/// only ever draws text and the focus rectangle on top of it.
 ///
 /// # Errors
 ///
@@ -533,7 +534,7 @@ fn apply_snapshot(state: &WindowState, snap: &SettingsSnapshot) {
 /// Lives in a thread-local because the window's own dedicated thread is the
 /// only thread that ever touches it, and a plain `extern "system"` wndproc
 /// has no other way to reach it — the same pattern `tray.rs`/`osd.rs` use
-/// for their thread-local render/sender state. Every field except the thirteen
+/// for their thread-local render/sender state. Every field except the
 /// `Cell`s is written once (at construction) and only ever read afterward,
 /// which is what lets every reader below use `RefCell::borrow` (any number
 /// of these can be held at once) instead of `borrow_mut` (which panics if a
@@ -650,12 +651,12 @@ thread_local! {
 /// for reaching [`WINDOW_STATE`] from a control-wiring handler.
 ///
 /// `RefCell::borrow` (used here) allows any number of live shared borrows
-/// at once, so a Win32 call inside `f` that re-enters `settings_wnd_proc` —
-/// `SetWindowTextW` on an edit is the one this module actually exercises,
-/// via the `EN_CHANGE` it synchronously fires — is safe exactly because
-/// that re-entry only ever takes another shared `borrow()` in turn
-/// (`EN_CHANGE` is unwired, so the reentrant `WM_COMMAND` does nothing
-/// further). What is *not* safe is a `borrow_mut()` taken while any borrow
+/// at once, so a Win32 call inside `f` that re-enters this module's
+/// callbacks is safe exactly because that re-entry only ever takes another
+/// shared `borrow()` in turn. The module exercises three: `SetWindowTextW`
+/// on an edit synchronously fires `EN_CHANGE` (unwired, so the reentrant
+/// `WM_COMMAND` does nothing further), and both rebuilding the fonts and
+/// redrawing for a theme change repaint controls synchronously. What is *not* safe is a `borrow_mut()` taken while any borrow
 /// — including one further up the very call stack a re-entrant path is
 /// on — is still live: that panics immediately. [`release_window_state`] and
 /// [`create_settings_window`]'s initial population are the only two places
@@ -1626,10 +1627,10 @@ fn ctlcolor_reply(
 /// two `WINDOW_STATE.borrow_mut()` call sites in this module — see
 /// [`with_window_state`]'s doc comment for why every other reader gets away
 /// with a plain `borrow()`, nested or not. Both callers run with no borrow
-/// live: `WM_DESTROY` only ever arrives via the top-level
-/// `GetMessageW`/`DispatchMessageW` loop, never synchronously nested under a
-/// Win32 call this module makes while a `borrow()` from further up the stack
-/// is still live, and `sink::abandon_window` runs after that loop has ended
+/// live: `WM_DESTROY` is sent synchronously by `DestroyWindow`, which the
+/// `WM_CLOSE` handling calls with no `borrow()` of its own and never nested
+/// under one from further up the stack, and `sink::abandon_window` runs
+/// after the message loop has ended
 /// (`create_settings_window`'s is safe for a different reason — see that
 /// function's doc comment).
 pub(super) fn release_window_state() {
@@ -1848,10 +1849,11 @@ thread_local! {
 ///
 /// Its `WINDOW_STATE.with(|s| *s.borrow_mut() = Some(state))` below is one
 /// of the two `borrow_mut()` call sites in this module (see
-/// [`with_window_state`]'s doc comment) — safe because it runs before
-/// `WINDOW_STATE` is reachable at all: every `with_window_state`/
-/// `release_window_state` reader goes through that same thread-local, and nothing
-/// can call in through it before this line has run for the first time.
+/// [`with_window_state`]'s doc comment) — safe because no borrow is live
+/// when it runs. `WINDOW_STATE` is reachable all through creation and holds
+/// `None`: a callback that creation triggers borrows it only for the length
+/// of its own `with_window_state` call, and this function is not called from
+/// inside one.
 ///
 /// # Errors
 ///

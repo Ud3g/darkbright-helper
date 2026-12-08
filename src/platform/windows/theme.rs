@@ -239,7 +239,7 @@ pub(crate) fn allow_dark_mode_for_window(hwnd: HWND) {
 /// change with a `WM_SETTINGCHANGE` broadcast, which the tray window receives
 /// but deliberately ignores: refreshing where the menu is built leaves no
 /// delivery path that could silently fail, and it runs on the tray thread,
-/// which is the thread that owns the menu. At one call per right-click the
+/// which is the thread that owns the menu. At one call per menu opening the
 /// cost is irrelevant.
 ///
 /// Both calls are needed: `FlushMenuThemes` on its own leaves the menu in the
@@ -323,9 +323,9 @@ pub(crate) fn system_prefers_dark() -> bool {
 }
 
 /// Attribute number on builds that predate `DWMWA_USE_IMMERSIVE_DARK_MODE`
-/// (20) — the same 17763–18984 range `MIN_DARK_MENU_BUILD` already draws a
-/// line through, since those builds shipped the identical feature under
-/// this older attribute number instead.
+/// (20): builds 17763–18984 shipped the identical feature under this older
+/// attribute number instead. `MIN_DARK_MENU_BUILD` lies inside that range,
+/// so the fallback is live on the oldest builds that still paint dark.
 const DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(19);
 
 /// Toggles the immersive dark title bar via `DwmSetWindowAttribute`.

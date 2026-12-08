@@ -557,18 +557,6 @@ impl OsdWindow {
         Ok(())
     }
 
-    /// Shows the OSD with an error indicator (red progress bar + error message).
-    ///
-    /// Uses expanded height to show error message row.
-    ///
-    /// # Arguments
-    ///
-    /// * `hmonitor` - The monitor to display the OSD on.
-    /// * `state` - The current monitor brightness state.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if window positioning fails.
     /// Triggers a redraw of the OSD with updated state.
     ///
     /// Resizes to compact height (no error row) and resets the auto-hide timer.

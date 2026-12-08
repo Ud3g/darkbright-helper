@@ -149,12 +149,9 @@ impl PowerEventListener {
     ///
     /// # Errors
     ///
-    /// Returns a `BrightnessError::WindowsApi` if the message window cannot be
-    /// created or the suspend/resume notification cannot be registered.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the current process module handle cannot be retrieved.
+    /// Returns a `BrightnessError::WindowsApi` if the module handle cannot be
+    /// retrieved, the hidden window cannot be created or the suspend/resume
+    /// notification cannot be registered.
     pub fn new(sender: Sender<BrightnessMessage>) -> Result<Self> {
         super::route_close_requests_to(sender.clone());
         install_wndproc_sender(sender);
