@@ -3,7 +3,7 @@
 //! This module provides a dedicated worker thread that handles all DDC/CI
 //! operations, keeping the main thread responsive for UI updates.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{Receiver, SendError, Sender};
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Gdi::HMONITOR;
 use crate::core::reconcile::{
     RESPAWN_MAX, RESPAWN_WINDOW, RespawnDecision, RespawnGate, RespawnOutcome,
 };
-use crate::core::state::{BrightnessMessage, DdcCommand, MonitorId};
+use crate::core::state::{BrightnessMessage, DdcCommand, MonitorId, skip_replaced};
 use crate::error::BrightnessError;
 use crate::platform::windows::ddc::{
     DdcMonitor, enumerate_monitors, get_monitor_id, get_physical_monitors,
@@ -59,10 +59,25 @@ impl DdcWorker {
     pub(crate) fn run(mut self) {
         log::info!("DDC worker thread started");
 
+        let mut waiting = VecDeque::new();
         loop {
-            let Ok(cmd) = self.cmd_rx.recv() else {
-                log::info!("DDC worker command channel disconnected, shutting down");
-                break;
+            if waiting.is_empty() {
+                let Ok(cmd) = self.cmd_rx.recv() else {
+                    log::info!("DDC worker command channel disconnected, shutting down");
+                    break;
+                };
+                waiting.push_back(cmd);
+            }
+            // Before every command, not once per batch: more arrive while the
+            // last one was blocked in DDC I/O.
+            waiting.extend(self.cmd_rx.try_iter());
+            let taken = waiting.len();
+            waiting = skip_replaced(waiting);
+            if waiting.len() < taken {
+                log::debug!(count = taken - waiting.len(); "Skipped replaced DDC commands");
+            }
+            let Some(cmd) = waiting.pop_front() else {
+                continue;
             };
 
             log::trace!(command:? = cmd; "Received command");
@@ -536,6 +551,34 @@ mod tests {
         worker.run();
 
         assert_exited_silently(&resp_rx);
+    }
+
+    #[test]
+    fn the_worker_answers_only_the_newest_waiting_write_per_monitor() {
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (resp_tx, resp_rx) = mpsc::channel();
+        // Neither monitor exists, so each write is answered without hardware.
+        for (monitor, seq) in [("A", 1), ("B", 2), ("A", 3), ("A", 4)] {
+            cmd_tx
+                .send(DdcCommand::SetBrightness {
+                    monitor_id: MonitorId::new("TST", monitor, None),
+                    value: 50,
+                    seq,
+                })
+                .unwrap();
+        }
+        drop(cmd_tx);
+
+        DdcWorker::new(cmd_rx, resp_tx).run();
+
+        let answered: Vec<u64> = resp_rx
+            .try_iter()
+            .map(|msg| match msg {
+                BrightnessMessage::DdcSetResult { seq, .. } => seq,
+                other => panic!("expected only set results, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(answered, [2, 4]);
     }
 
     #[test]

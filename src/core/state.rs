@@ -4,7 +4,7 @@
 //! including monitor identification, per-monitor state, inter-thread messages,
 //! and DDC worker communication types.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -964,7 +964,7 @@ mod pending_reconcile_tests {
 ///
 /// The DDC worker executes these commands and sends results back
 /// via `BrightnessMessage::DdcSetResult` or `BrightnessMessage::DdcRefreshResult`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DdcCommand {
     /// Set brightness for a specific monitor.
     SetBrightness {
@@ -982,4 +982,107 @@ pub enum DdcCommand {
     },
     /// Shutdown the DDC worker thread.
     Shutdown,
+}
+
+/// Drops the waiting commands that a newer one has replaced, so a held
+/// brightness key cannot fill the worker's queue faster than it empties.
+///
+/// A dropped command gets no result; see "DDC/CI Retry Strategy" in
+/// `docs/architecture.md` for why the controller needs none.
+#[must_use]
+pub(crate) fn skip_replaced(waiting: VecDeque<DdcCommand>) -> VecDeque<DdcCommand> {
+    let mut left: VecDeque<DdcCommand> = VecDeque::with_capacity(waiting.len());
+    for cmd in waiting {
+        match &cmd {
+            DdcCommand::SetBrightness { monitor_id, .. } => left.retain(|older| {
+                !matches!(older, DdcCommand::SetBrightness { monitor_id: id, .. } if id == monitor_id)
+            }),
+            // The newest refresh runs where the oldest stood: a write between
+            // them may need the monitor handles that one was to collect.
+            DdcCommand::RefreshAll { .. } => {
+                if let Some(older) = left
+                    .iter_mut()
+                    .find(|older| matches!(older, DdcCommand::RefreshAll { .. }))
+                {
+                    *older = cmd;
+                    continue;
+                }
+            }
+            // Nothing behind it ever runs, so nothing there may replace a
+            // command in front of it.
+            DdcCommand::Shutdown => {
+                left.push_back(cmd);
+                break;
+            }
+        }
+        left.push_back(cmd);
+    }
+    left
+}
+
+#[cfg(test)]
+mod skip_replaced_tests {
+    use super::*;
+
+    fn write(monitor: &str, value: u8, seq: u64) -> DdcCommand {
+        DdcCommand::SetBrightness {
+            monitor_id: MonitorId::new("TST", monitor, None),
+            value,
+            seq,
+        }
+    }
+
+    fn refresh(generation: u64) -> DdcCommand {
+        DdcCommand::RefreshAll { generation }
+    }
+
+    /// What is left to run of these waiting commands, in order.
+    fn left_of<const N: usize>(waiting: [DdcCommand; N]) -> Vec<DdcCommand> {
+        skip_replaced(waiting.into()).into()
+    }
+
+    #[test]
+    fn only_the_newest_waiting_write_to_a_monitor_is_left() {
+        assert_eq!(
+            left_of([write("A", 90, 1), write("A", 80, 2), write("A", 70, 3)]),
+            [write("A", 70, 3)]
+        );
+    }
+
+    #[test]
+    fn a_write_does_not_replace_one_to_another_monitor() {
+        assert_eq!(
+            left_of([
+                write("A", 90, 1),
+                write("B", 50, 2),
+                write("A", 80, 3),
+                write("B", 40, 4),
+            ]),
+            [write("A", 80, 3), write("B", 40, 4)]
+        );
+    }
+
+    #[test]
+    fn a_write_replaces_an_older_one_across_a_refresh() {
+        assert_eq!(
+            left_of([write("A", 90, 1), refresh(1), write("A", 80, 2)]),
+            [refresh(1), write("A", 80, 2)]
+        );
+    }
+
+    #[test]
+    fn the_newest_refresh_takes_the_place_of_the_oldest() {
+        assert_eq!(
+            left_of([refresh(1), write("A", 90, 1), refresh(2), refresh(3)]),
+            [refresh(3), write("A", 90, 1)]
+        );
+    }
+
+    #[test]
+    fn nothing_behind_a_shutdown_replaces_what_waits_before_it() {
+        assert_eq!(
+            left_of([write("A", 90, 1), DdcCommand::Shutdown, write("A", 80, 2),]),
+            [write("A", 90, 1), DdcCommand::Shutdown]
+        );
+    }
 }

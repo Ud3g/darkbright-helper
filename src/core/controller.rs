@@ -1097,9 +1097,8 @@ where
     /// Starts the pass a hardware report will be built from.
     fn request_hardware_report(&mut self, now: Instant) {
         if self.report_waiting {
-            // The pass already under way began after the first click. A
-            // further one would only queue behind it in the worker and push
-            // the result out.
+            // The pass already asked for begins after the first click. A
+            // further one would only push the result out.
             log::debug!("Hardware report already waiting; request ignored");
             return;
         }
