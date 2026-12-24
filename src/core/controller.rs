@@ -873,6 +873,8 @@ where
         let snapshot = self.settings_snapshot();
         self.settings.refresh(&snapshot);
         self.apply_language();
+        self.osd
+            .set_appearance(self.config.osd.opacity, self.config.osd.timeout_ms);
 
         let hotkeys_changed = up_before != self.config.hotkeys.brightness_up
             || down_before != self.config.hotkeys.brightness_down
