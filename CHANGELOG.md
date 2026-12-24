@@ -30,6 +30,13 @@ history lives in the git log.
   refuses the change, the OSD now shows the error for a held key too.
 - "Restore defaults" now resets the opacity and display time of the running OSD
   too. Before, the OSD kept the old values until the app was restarted.
+- If a monitor refuses the last step of a held brightness key, the app now
+  carries on from the last value the monitor took. Before, it fell back to the
+  value from before the key was pressed, so the next press could make a large
+  jump or do nothing.
+- If a monitor refuses the change to 0 %, the dimming overlay no longer stays on
+  a screen whose backlight is still on. This also ends the dimming that a held
+  key gave by accident on a monitor that refuses every change.
 - An internal error in the settings window now closes only that window.
   Hotkeys, OSD and dimming keep working, and Settings can be opened again
   from the tray. Before, such an error ended the whole app.

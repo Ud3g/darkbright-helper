@@ -16,6 +16,7 @@ struct FakeOsd {
     shows: Vec<(MonitorHandle, u8)>,
     updates: Vec<u8>,
     error_updates: Vec<u8>,
+    error_overlays: Vec<u8>,
     appearance_calls: Vec<(f32, u32)>,
     languages: Vec<Lang>,
     fail: bool,
@@ -39,6 +40,7 @@ impl OsdSink for FakeOsd {
     }
     fn update_error(&mut self, state: &MonitorState) -> Result<()> {
         self.error_updates.push(state.effective_brightness());
+        self.error_overlays.push(state.overlay_opacity);
         Ok(())
     }
     fn is_visible(&self) -> bool {
@@ -995,6 +997,71 @@ fn set_result_for_unknown_monitor_is_dropped() {
     assert!(c.states.is_empty(), "no ghost resurrection");
 }
 
+/// Ten 5 % steps down from 100 %: the monitor takes nine and refuses the last.
+fn refused_at_the_end_of_a_burst(c: &mut TestController, base: Instant) -> MonitorId {
+    let id = seed(c, test_id(), 100);
+    for _ in 0..10 {
+        c.handle_adjust(None, -5, base).unwrap();
+    }
+    for (seq, value) in (0..).zip([95, 90, 85, 80, 75, 70, 65, 60, 55]) {
+        c.handle_ddc_set_result(&id, value, seq, true, None)
+            .unwrap();
+    }
+    c.handle_ddc_set_result(&id, 50, 9, false, Some("nak"))
+        .unwrap();
+    id
+}
+
+#[test]
+fn a_burst_whose_last_write_fails_ends_at_the_last_confirmed_value() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+
+    let id = refused_at_the_end_of_a_burst(&mut c, base);
+
+    assert_eq!(
+        c.states[&id].effective_brightness(),
+        55,
+        "the monitor took every write but the last"
+    );
+    c.handle_adjust(None, -5, base).unwrap();
+    assert!(matches!(
+        c.ddc.sent.last(),
+        Some(DdcCommand::SetBrightness { value: 50, .. })
+    ));
+}
+
+#[test]
+fn brighter_sends_a_write_after_a_burst_whose_last_write_failed() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    refused_at_the_end_of_a_burst(&mut c, base);
+
+    c.handle_adjust(None, 5, base).unwrap();
+
+    assert!(matches!(
+        c.ddc.sent.last(),
+        Some(DdcCommand::SetBrightness { value: 60, .. })
+    ));
+}
+
+#[test]
+fn the_success_of_a_replaced_set_leaves_the_osd_alone() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    let id = seed(&mut c, test_id(), 50);
+    c.handle_adjust(None, 10, base).unwrap(); // seq 0
+    c.handle_adjust(None, 10, base).unwrap(); // seq 1, the OSD shows 70
+    let updates = c.osd.updates.clone();
+
+    c.handle_ddc_set_result(&id, 60, 0, true, None).unwrap();
+
+    assert_eq!(c.states[&id].cached_brightness, 60);
+    assert_eq!(c.osd.updates, updates, "an update would restart the timer");
+    assert_eq!(c.osd.error_updates, Vec::<u8>::new());
+    assert_eq!(c.states[&id].effective_brightness(), 70);
+}
+
 // ── Supervision / watchdogs ──────────────────────────────────────────
 
 /// Advances past the 250 ms health-check throttle and runs one pass.
@@ -1148,7 +1215,8 @@ fn a_stale_set_result_is_still_proof_of_life() {
 
     // A result the reconciler discards (superseded seq) still says the
     // worker is executing commands, which is all the diagnosis was about.
-    c.handle_ddc_set_result(&id, 60, 0, true, None).unwrap();
+    c.handle_ddc_set_result(&id, 60, 0, false, Some("nak"))
+        .unwrap();
 
     assert_eq!(c.ddc_health, DdcHealth::Ok);
 }
@@ -1201,6 +1269,167 @@ fn health_pass_is_throttled() {
     assert_eq!(c.ddc.respawns, 0);
     c.supervise_and_watchdog(base + Duration::from_millis(300));
     assert_eq!(c.ddc.respawns, 1);
+}
+
+// ── An undone write and its overlay ──────────────────────────────────
+
+/// From 5 %, one 10 % step down: a write to 0 is pending under a 5 % overlay.
+fn dim_across_zero(c: &mut TestController, base: Instant) -> MonitorId {
+    let id = seed(c, test_id(), 5);
+    c.handle_adjust(None, -10, base).unwrap();
+    id
+}
+
+/// Back at 5 %, without the overlay raised for the write to 0, and told so.
+fn assert_lit_without_overlay(c: &TestController, id: &MonitorId) {
+    let state = &c.states[id];
+    assert!(state.pending.is_none());
+    assert_eq!(state.effective_brightness(), 5);
+    assert_eq!(state.overlay_opacity, 0, "no overlay above a lit screen");
+    assert_eq!(c.overlay.removed, std::slice::from_ref(id));
+    assert_eq!(
+        c.osd.error_overlays.last(),
+        Some(&0),
+        "the error OSD shows the overlay gone"
+    );
+}
+
+#[test]
+fn a_refused_write_to_zero_takes_its_overlay_along() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    let id = dim_across_zero(&mut c, base);
+
+    c.handle_ddc_set_result(&id, 0, 0, false, Some("nak"))
+        .unwrap();
+
+    assert_lit_without_overlay(&c, &id);
+}
+
+#[test]
+fn a_timed_out_write_to_zero_takes_its_overlay_along() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    let id = dim_across_zero(&mut c, base);
+
+    supervise_at(&mut c, base + SET_TIMEOUT);
+
+    assert_lit_without_overlay(&c, &id);
+}
+
+#[test]
+fn a_write_to_zero_lost_with_the_worker_takes_its_overlay_along() {
+    for outcome in [RespawnOutcome::Respawned, RespawnOutcome::BackoffExceeded] {
+        let base = Instant::now();
+        let mut c = test_controller(base);
+        let id = dim_across_zero(&mut c, base);
+        c.ddc.alive = false;
+        c.ddc.respawn_outcome = outcome;
+
+        supervise_at(&mut c, base + Duration::from_secs(1));
+
+        assert_lit_without_overlay(&c, &id);
+    }
+}
+
+#[test]
+fn a_write_to_zero_that_cannot_be_sent_takes_its_overlay_along() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    c.ddc.fail_send = true;
+
+    let id = dim_across_zero(&mut c, base);
+
+    assert_lit_without_overlay(&c, &id);
+}
+
+#[test]
+fn a_failed_overlay_call_undoes_the_write_to_zero_and_its_overlay() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    let id = dim_across_zero(&mut c, base);
+    c.overlay.fail_update = true;
+
+    // An overlay-only press while the write to 0 is still in flight.
+    c.handle_adjust(None, -5, base).unwrap();
+
+    assert_lit_without_overlay(&c, &id);
+}
+
+#[test]
+fn a_late_success_above_zero_clears_the_overlay() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    let id = seed(&mut c, test_id(), 0);
+    c.handle_adjust(None, 5, base).unwrap(); // seq 0 asks for 5
+    c.handle_adjust(None, -15, base).unwrap(); // seq 1 asks for 0, under a 10 % overlay
+    supervise_at(&mut c, base + SET_TIMEOUT); // undone at 0 %, where the overlay may stay
+
+    // The monitor took the older write after all.
+    c.handle_ddc_set_result(&id, 5, 0, true, None).unwrap();
+
+    let state = &c.states[&id];
+    assert_eq!(state.effective_brightness(), 5);
+    assert_eq!(state.overlay_opacity, 0, "no overlay above a lit screen");
+    assert_eq!(c.overlay.removed, [id]);
+}
+
+#[test]
+fn refused_presses_do_not_stack_up_an_overlay() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    let id = seed(&mut c, test_id(), 5);
+
+    for seq in 0..5 {
+        c.handle_adjust(None, -10, base).unwrap();
+        c.handle_ddc_set_result(&id, 0, seq, false, Some("nak"))
+            .unwrap();
+    }
+
+    assert_eq!(c.states[&id].effective_brightness(), 5);
+    assert_eq!(c.states[&id].overlay_opacity, 0);
+}
+
+#[test]
+fn an_undone_write_at_zero_keeps_the_overlay() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    let id = seed(&mut c, test_id(), 0);
+    c.handle_adjust(None, 5, base).unwrap(); // seq 0 asks for 5; the worker skips it
+    c.handle_adjust(None, -15, base).unwrap(); // seq 1 asks for 0 again, under a 10 % overlay
+
+    c.handle_ddc_set_result(&id, 0, 1, false, Some("nak"))
+        .unwrap();
+
+    let state = &c.states[&id];
+    assert_eq!(state.effective_brightness(), 0);
+    assert_eq!(state.overlay_opacity, 10, "the monitor never left 0 %");
+    assert_eq!(c.overlay.removed, []);
+}
+
+#[test]
+fn a_held_key_whose_write_to_zero_fails_ends_lit_and_adjustable() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    let id = seed(&mut c, test_id(), 100);
+    for _ in 0..26 {
+        c.handle_adjust(None, -5, base).unwrap(); // 20 steps down to 0, then 6 of overlay
+    }
+
+    for (seq, value) in (0..19).zip((5..=95).rev().step_by(5)) {
+        c.handle_ddc_set_result(&id, value, seq, true, None)
+            .unwrap();
+    }
+    c.handle_ddc_set_result(&id, 0, 19, false, Some("nak"))
+        .unwrap();
+
+    assert_eq!(c.states[&id].effective_brightness(), 5);
+    assert_eq!(c.states[&id].overlay_opacity, 0);
+    c.handle_adjust(None, 5, base).unwrap();
+    assert!(matches!(
+        c.ddc.sent.last(),
+        Some(DdcCommand::SetBrightness { value: 10, .. })
+    ));
 }
 
 // ── Dispatch ─────────────────────────────────────────────────────────

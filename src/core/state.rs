@@ -231,7 +231,10 @@ pub(crate) enum SetOutcome {
     Confirmed,
     /// Matched the pending set and reverted after a hardware failure.
     Reverted,
-    /// Late success with no matching pending: applied as authoritative truth.
+    /// Success of a set older than the pending one: the cache follows it, the
+    /// pending set stands.
+    EarlierSuccess,
+    /// Late success with nothing pending: applied as authoritative truth.
     GroundTruth,
     /// Stale or irrelevant result: no state changed.
     Ignored,
@@ -322,10 +325,16 @@ impl MonitorState {
     /// Reconciles a DDC set result against the current pending set.
     ///
     /// A result matching the pending `seq` confirms (success) or reverts
-    /// (failure). A result for an older `seq` than the current pending is
-    /// ignored (a newer set is in flight). A success arriving when nothing is
-    /// pending — e.g. after the watchdog already reverted — is authoritative:
-    /// the hardware did change, so the cached value is updated as ground truth.
+    /// (failure). Any other success is a write the hardware took, so the
+    /// cache follows it: under a newer pending set, which stands, it becomes
+    /// the value a revert falls back to; with nothing pending — e.g. after
+    /// the watchdog already reverted — it is the ground truth. Any other
+    /// failure is ignored.
+    ///
+    /// Neither success is checked for recency. That is safe only because the
+    /// single DDC worker runs sets one at a time and reports them in that
+    /// order, so the latest success is the latest hardware write; several
+    /// workers or out-of-order delivery would need a `seq` gate.
     pub(crate) fn apply_set_result(&mut self, seq: u64, value: u8, success: bool) -> SetOutcome {
         match self.pending {
             Some(pending) if pending.seq == seq => {
@@ -339,25 +348,21 @@ impl MonitorState {
                     SetOutcome::Reverted
                 }
             }
-            Some(_) => SetOutcome::Ignored,
-            None => {
-                // No seq/recency check here — safe only because the single DDC
-                // worker executes sets sequentially and delivers results in
-                // issue order, so a success arriving with nothing pending is
-                // always the most recent hardware write. Multiple workers or
-                // out-of-order delivery would need a seq gate on this branch.
-                if success {
-                    self.cached_brightness = value.min(100);
-                    self.brightness_known = true;
-                    SetOutcome::GroundTruth
+            other if success => {
+                self.cached_brightness = value.min(100);
+                self.brightness_known = true;
+                if other.is_some() {
+                    SetOutcome::EarlierSuccess
                 } else {
-                    SetOutcome::Ignored
+                    SetOutcome::GroundTruth
                 }
             }
+            _ => SetOutcome::Ignored,
         }
     }
 
-    /// Unconditionally clears any pending set (used by the state watchdog).
+    /// Unconditionally clears any pending set. The controller calls it only
+    /// through `undo_pending`, which settles the overlay as well.
     pub(crate) fn force_revert(&mut self) {
         self.pending = None;
     }
@@ -902,6 +907,20 @@ mod pending_reconcile_tests {
         let pending = s.pending.expect("newer pending survives stale result");
         assert_eq!(pending.value, 80);
         assert_eq!(pending.seq, 2);
+        assert_eq!(s.cached_brightness, 50);
+    }
+
+    #[test]
+    fn a_success_older_than_the_pending_set_updates_the_cache_and_keeps_that_set() {
+        let mut s = MonitorState::unread();
+        s.set_pending(60, 1, Instant::now());
+        s.set_pending(80, 2, Instant::now());
+        assert_eq!(s.apply_set_result(1, 60, true), SetOutcome::EarlierSuccess);
+        assert_eq!(s.cached_brightness, 60);
+        assert!(s.brightness_known, "the monitor took that write");
+        assert!(!s.brightness_read, "a write is not a read");
+        let pending = s.pending.expect("the newer set is still in flight");
+        assert_eq!((pending.value, pending.seq), (80, 2));
     }
 
     #[test]
