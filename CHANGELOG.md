@@ -11,6 +11,9 @@ history lives in the git log.
   know: hand-written `monitors` settings, a newer version's fields after a
   downgrade, or a typo still waiting to be fixed. Monitor entries are also no
   longer filled up with `null` values.
+- Settings edited by hand in `config.json` while the app runs are no longer
+  lost when other settings are changed in the settings window. Before, the
+  first save kept them and the next one removed them.
 - An internal error in the settings window now closes only that window.
   Hotkeys, OSD and dimming keep working, and Settings can be opened again
   from the tray. Before, such an error ended the whole app.

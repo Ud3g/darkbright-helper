@@ -22,6 +22,9 @@ pub struct WindowsConfigStore {
     path: Option<PathBuf>,
     /// (len, modified) of the file as of our last read or write.
     last_identity: Option<(u64, SystemTime)>,
+    /// Set by a merge, cleared by a direct write: the file holds an edit the
+    /// runtime config never took over, so a direct write would delete it.
+    file_ahead: bool,
 }
 
 impl WindowsConfigStore {
@@ -36,6 +39,7 @@ impl WindowsConfigStore {
         Self {
             path,
             last_identity,
+            file_ahead: false,
         }
     }
 
@@ -72,6 +76,7 @@ impl WindowsConfigStore {
                 // it needs the renamed file's own handle, which `save_to`'s
                 // tmp+rename path does not expose.
                 self.last_identity = Self::identity(path);
+                self.file_ahead = false;
                 SaveResult::Saved
             }
             Err(e) => {
@@ -102,24 +107,25 @@ impl ConfigStore for WindowsConfigStore {
         // may have just been hand-edited. A genuine NotFound (the file was
         // deleted) is not a stat failure in that sense and keeps the direct
         // write behavior below.
-        let externally_changed = match (self.last_identity, Self::identity_checked(&path)) {
+        let must_merge = match (self.last_identity, Self::identity_checked(&path)) {
             (Some(_), Err(e)) => {
                 log::warn!(error:% = e; "Failed to stat config file for change detection; treating as possibly externally changed");
                 true
             }
-            (Some(last), Ok(Some(current))) => last != current,
-            _ => false,
+            (_, Ok(None)) => false,
+            (Some(last), Ok(Some(current))) => last != current || self.file_ahead,
+            (None, _) => self.file_ahead,
         };
 
-        if !externally_changed {
+        if !must_merge {
             return self.write_direct(&path, config);
         }
 
-        // The file moved since we last touched it. Re-read it with a raw
-        // parse (not the loader's default-substitution/repair path — a file
-        // that only parses after repair counts as unparseable here, since we
-        // must not silently discard whatever made it need repair) and merge
-        // only our dirty fields onto it, so a concurrent hand-edit of an
+        // The file may hold something the runtime config does not. Re-read it
+        // with a raw parse (not the loader's default-substitution/repair path
+        // — a file that only parses after repair counts as unparseable here,
+        // since we must not silently discard whatever made it need repair) and
+        // merge only our dirty fields onto it, so a concurrent hand-edit of an
         // untouched field survives.
         match std::fs::read_to_string(&path) {
             Ok(contents) => match serde_json::from_str::<Config>(&contents) {
@@ -128,6 +134,7 @@ impl ConfigStore for WindowsConfigStore {
                     match disk_config.save_to(&path) {
                         Ok(()) => {
                             self.last_identity = Self::identity(&path);
+                            self.file_ahead = true;
                             log::debug!("Merged settings save onto externally edited config");
                             SaveResult::Saved
                         }
@@ -282,6 +289,18 @@ mod tests {
         expected
     }
 
+    /// A store over a file holding the default config, as after a start.
+    fn store_over_defaults(label: &str) -> (PathBuf, WindowsConfigStore) {
+        let path = unique_path(label);
+        fs::write(
+            &path,
+            serde_json::to_string_pretty(&Config::default()).expect("serialize default"),
+        )
+        .expect("write initial config");
+        let store = WindowsConfigStore::new(Some(path.clone()));
+        (path, store)
+    }
+
     fn read_value(path: &Path) -> serde_json::Value {
         let contents = fs::read_to_string(path).expect("read saved config");
         serde_json::from_str(&contents).expect("parse saved config")
@@ -329,6 +348,101 @@ mod tests {
         assert_eq!(store.save(&ours, &dirty, false), SaveResult::Saved);
 
         assert_eq!(read_value(&path), fixture_with_step_9());
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_hand_edit_survives_every_later_save_not_only_the_first() {
+        let (path, mut store) = store_over_defaults("merge-twice");
+
+        // Beside its unknown keys and `monitors` entry, the edit moves one
+        // known field.
+        let mut on_disk: serde_json::Value =
+            serde_json::from_str(FILE_WITH_UNKNOWN_KEYS).expect("parse fixture");
+        on_disk["refresh"]["periodic_seconds"] = 300.into();
+        fs::write(&path, on_disk.to_string()).expect("write external edit");
+
+        let mut ours = Config::default();
+        ours.brightness.step_percent = 9;
+        let step = SettingsDirty {
+            step_percent: true,
+            ..Default::default()
+        };
+        assert_eq!(store.save(&ours, &step, false), SaveResult::Saved);
+        on_disk["brightness"]["step_percent"] = 9.into();
+        assert_eq!(read_value(&path), on_disk, "after the first save");
+
+        ours.osd.timeout_ms = 2000;
+        let timeout = SettingsDirty {
+            osd_timeout_ms: true,
+            ..Default::default()
+        };
+        assert_eq!(store.save(&ours, &timeout, false), SaveResult::Saved);
+        on_disk["osd"]["timeout_ms"] = 2000.into();
+        assert_eq!(read_value(&path), on_disk, "after the second save");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_file_deleted_after_a_merge_is_written_afresh() {
+        let (path, mut store) = store_over_defaults("deleted-after-merge");
+        fs::write(&path, FILE_WITH_UNKNOWN_KEYS).expect("write external edit");
+
+        let mut ours = Config::default();
+        ours.brightness.step_percent = 9;
+        let dirty = SettingsDirty {
+            step_percent: true,
+            ..Default::default()
+        };
+        assert_eq!(store.save(&ours, &dirty, false), SaveResult::Saved);
+        assert_eq!(read_value(&path), fixture_with_step_9(), "merged");
+
+        fs::remove_file(&path).expect("delete the merged file");
+        ours.brightness.step_percent = 12;
+        assert_eq!(store.save(&ours, &dirty, false), SaveResult::Saved);
+        let mut expected = serde_json::to_value(Config::default()).expect("serialize default");
+        expected["brightness"]["step_percent"] = 12.into();
+        assert_eq!(read_value(&path), expected, "written in full");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_backup_restored_with_its_old_timestamp_counts_as_an_edit() {
+        let (path, mut store) = store_over_defaults("restored-backup");
+        let backup = fs::read_to_string(&path).expect("read backup");
+        let backup_time = fs::metadata(&path)
+            .and_then(|meta| meta.modified())
+            .expect("stat backup");
+        fs::write(&path, FILE_WITH_UNKNOWN_KEYS).expect("write external edit");
+
+        let mut ours = Config::default();
+        ours.brightness.step_percent = 9;
+        let step = SettingsDirty {
+            step_percent: true,
+            ..Default::default()
+        };
+        assert_eq!(store.save(&ours, &step, false), SaveResult::Saved);
+
+        // Same length and time as when the store first saw the file.
+        fs::write(&path, &backup).expect("restore backup");
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|file| file.set_modified(backup_time))
+            .expect("restore the backup's timestamp");
+
+        ours.osd.timeout_ms = 2000;
+        let timeout = SettingsDirty {
+            osd_timeout_ms: true,
+            ..Default::default()
+        };
+        assert_eq!(store.save(&ours, &timeout, false), SaveResult::Saved);
+        let mut expected: serde_json::Value = serde_json::from_str(&backup).expect("parse backup");
+        expected["osd"]["timeout_ms"] = 2000.into();
+        assert_eq!(read_value(&path), expected);
 
         let _ = fs::remove_file(&path);
     }

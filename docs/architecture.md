@@ -1896,9 +1896,11 @@ must not be silently discarded — then calls `Config::overlay_dirty` to copy
 only the fields this dialog session actually changed onto the disk config,
 and writes the merge. An external hand-edit of an untouched field therefore
 survives on disk, and so do the file's unknown keys: the raw parse carries
-the disk file's own, not the ones the app loaded at startup. If the changed
-file no longer parses at all, the save
-result is `SaveResult::Deferred` (stays dirty, retried on the next change) —
+the disk file's own, not the ones the app loaded at startup. The runtime config
+does not take the edit over (it applies at the next start), so after one merge
+the store merges on every later save too, whether or not the file changed again,
+until a direct write makes the two equal. If the changed file no longer parses
+at all, the save result is `SaveResult::Deferred` (stays dirty, retried on the next change) —
 except with `force: true` (close/quit), which overwrites rather than losing
 the session's changes; an unparseable file would be default-substituted at
 next start anyway, and the `.bak` recovery path (§4) still applies. A failed stat on a
