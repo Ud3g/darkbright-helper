@@ -117,6 +117,7 @@ pub(crate) static UKRAINIAN: Strings = Strings {
     capture_reject_no_modifier: "Додайте Ctrl, Alt або Win (самого Shift замало)",
     capture_reject_unnameable_key: "Ця клавіша не підходить для сполучення клавіш",
     capture_reject_duplicate: "Уже призначено іншому сполученню клавіш яскравості",
+    capture_notice_key_taken: "Інші програми більше не отримують цю клавішу",
 
     hotkey_status_unreachable: "Не вдалося зв’язатися з потоком сполучень клавіш",
     hotkey_status_no_response: "Потік сполучень клавіш не відповів",

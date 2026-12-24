@@ -113,6 +113,7 @@ pub(crate) static FRENCH: Strings = Strings {
     capture_reject_no_modifier: "Ajoutez Ctrl, Alt ou Win (Maj seule ne suffit pas)",
     capture_reject_unnameable_key: "Impossible d’utiliser cette touche comme raccourci",
     capture_reject_duplicate: "Combinaison déjà attribuée à l’autre raccourci",
+    capture_notice_key_taken: "Les autres applications ne reçoivent plus cette touche",
 
     hotkey_status_unreachable: "Impossible de joindre le thread des raccourcis",
     hotkey_status_no_response: "Le thread des raccourcis n’a pas répondu",

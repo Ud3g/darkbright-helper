@@ -112,6 +112,7 @@ pub(crate) static INDONESIAN: Strings = Strings {
     capture_reject_no_modifier: "Tambahkan Ctrl, Alt, atau Win (Shift saja tidak cukup)",
     capture_reject_unnameable_key: "Tombol ini tidak dapat digunakan sebagai tombol pintas",
     capture_reject_duplicate: "Sudah ditetapkan ke tombol pintas kecerahan lainnya",
+    capture_notice_key_taken: "Aplikasi lain tidak lagi menerima tombol ini",
 
     hotkey_status_unreachable: "Tidak dapat menghubungi thread tombol pintas",
     hotkey_status_no_response: "Thread tombol pintas tidak merespons",

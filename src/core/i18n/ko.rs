@@ -122,6 +122,7 @@ pub(crate) static KOREAN: Strings = Strings {
     capture_reject_no_modifier: "Ctrl, Alt 또는 Win을 추가하세요(Shift만으로는 불가).",
     capture_reject_unnameable_key: "이 키는 바로 가기 키로 사용할 수 없습니다.",
     capture_reject_duplicate: "다른 밝기 바로 가기 키에 이미 할당되어 있습니다.",
+    capture_notice_key_taken: "다른 앱에서는 이 키를 더 이상 사용할 수 없습니다.",
 
     hotkey_status_unreachable: "바로 가기 키 스레드에 연결할 수 없습니다.",
     hotkey_status_no_response: "바로 가기 키 스레드가 응답하지 않았습니다.",

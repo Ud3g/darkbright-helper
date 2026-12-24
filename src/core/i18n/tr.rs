@@ -115,6 +115,7 @@ pub(crate) static TURKISH: Strings = Strings {
     capture_reject_no_modifier: "Ctrl, Alt veya Win ekleyin (yalnızca Shift yetmez)",
     capture_reject_unnameable_key: "Bu tuş kısayol tuşu olarak kullanılamaz",
     capture_reject_duplicate: "Diğer parlaklık kısayol tuşuna zaten atanmış",
+    capture_notice_key_taken: "Bu tuş artık diğer uygulamalara ulaşmaz",
 
     hotkey_status_unreachable: "Kısayol tuşu iş parçacığına ulaşılamadı",
     hotkey_status_no_response: "Kısayol tuşu iş parçacığı yanıt vermedi",

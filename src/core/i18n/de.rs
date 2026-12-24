@@ -92,6 +92,7 @@ pub(crate) static GERMAN: Strings = Strings {
     capture_reject_no_modifier: "Strg, Alt oder Win hinzufügen (Umschalt allein reicht nicht)",
     capture_reject_unnameable_key: "Diese Taste kann nicht als Hotkey verwendet werden",
     capture_reject_duplicate: "Bereits dem anderen Helligkeits-Hotkey zugewiesen",
+    capture_notice_key_taken: "Andere Anwendungen erhalten diese Taste nicht mehr",
 
     hotkey_status_unreachable: "Hotkey-Thread nicht erreichbar",
     hotkey_status_no_response: "Hotkey-Thread hat nicht geantwortet",

@@ -997,6 +997,7 @@ fn every_hotkey_status_key_variant_appears_in_all() {
         HotkeyStatusKey::RejectNoModifier,
         HotkeyStatusKey::RejectUnnameableKey,
         HotkeyStatusKey::RejectDuplicate,
+        HotkeyStatusKey::NoticeKeyTaken,
     ] {
         let listed = match key {
             HotkeyStatusKey::Unreachable => {
@@ -1019,6 +1020,9 @@ fn every_hotkey_status_key_variant_appears_in_all() {
             }
             HotkeyStatusKey::RejectDuplicate => {
                 HotkeyStatusKey::ALL.contains(&HotkeyStatusKey::RejectDuplicate)
+            }
+            HotkeyStatusKey::NoticeKeyTaken => {
+                HotkeyStatusKey::ALL.contains(&HotkeyStatusKey::NoticeKeyTaken)
             }
         };
         assert!(listed, "{key:?} is missing from HotkeyStatusKey::ALL");

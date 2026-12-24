@@ -1013,6 +1013,12 @@ fn handle_hotkey_message_text(message: &str, tone: HotkeyStatusTone) {
     });
 }
 
+/// Empties the hotkey status line and forgets which message it showed.
+pub(super) fn clear_hotkey_status(state: &WindowState) {
+    state.hotkey_status_key.set(None);
+    set_text(state.hwnd, ID_HK_ERROR, "");
+}
+
 /// The tone of a status message the controller sent, read from which of the
 /// two messages carried it.
 fn hotkey_status_tone(msg: u32) -> HotkeyStatusTone {
@@ -1390,12 +1396,17 @@ fn handle_autostart_click(hwnd: HWND) {
 
 /// `ID_RESTORE` (`BN_CLICKED`): confirm before applying `RestoreDefaults` —
 /// under instant apply this resets ten settings, both hotkeys included, in
-/// one click with no undo.
+/// one click with no undo. The hotkey status line is emptied with them: what
+/// it said was about the bindings now replaced. An error from registering
+/// the defaults arrives later and shows as usual.
 fn handle_restore_click(hwnd: HWND) {
     if !confirm_restore_defaults(hwnd) {
         return;
     }
-    with_window_state(|state| post_change(state, SettingChange::RestoreDefaults));
+    with_window_state(|state| {
+        clear_hotkey_status(state);
+        post_change(state, SettingChange::RestoreDefaults);
+    });
 }
 
 /// Blocking OK/Cancel confirmation with a warning icon, owned by `hwnd` so
@@ -1407,6 +1418,10 @@ fn handle_restore_click(hwnd: HWND) {
 /// an activation change like any other, which "Focus save/restore." in
 /// `docs/architecture.md` covers.
 fn confirm_restore_defaults(hwnd: HWND) -> bool {
+    if !ON_SCREEN {
+        // Nobody could answer a box a test run must not show; it counts as OK.
+        return true;
+    }
     let s = window_strings();
     let message = wide(s.msgbox_restore_defaults_question);
     let title = wide(&format!(
@@ -1930,9 +1945,10 @@ pub(super) fn create_settings_window(
     Ok(hwnd)
 }
 
-/// Whether a settings window may come in front of the user. Not in a test
-/// run: the lifecycle tests in [`super::sink`] run the real window, which must
-/// stay hidden and leave the foreground with whoever is typing.
+/// Whether the settings window, or a message box it owns, may come in front
+/// of the user. Not in a test run: the lifecycle tests in [`super::sink`] run
+/// the real window, which must stay hidden and leave the foreground with
+/// whoever is typing.
 const ON_SCREEN: bool = !cfg!(test);
 
 /// Shows the window [`create_settings_window`] built, brings it to the

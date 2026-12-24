@@ -114,6 +114,7 @@ pub(crate) static RUSSIAN: Strings = Strings {
     capture_reject_no_modifier: "Добавьте Ctrl, Alt или Win (одного Shift недостаточно)",
     capture_reject_unnameable_key: "Эта клавиша не поддерживается в сочетаниях клавиш",
     capture_reject_duplicate: "Уже назначено другой команде яркости",
+    capture_notice_key_taken: "Другие приложения больше не получают эту клавишу",
 
     hotkey_status_unreachable: "Не удалось связаться с потоком сочетаний клавиш",
     hotkey_status_no_response: "Поток сочетаний клавиш не ответил",

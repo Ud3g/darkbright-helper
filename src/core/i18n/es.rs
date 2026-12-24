@@ -114,6 +114,7 @@ pub(crate) static SPANISH: Strings = Strings {
     capture_reject_no_modifier: "Agregar Ctrl, Alt o Win (no basta solo con Mayús)",
     capture_reject_unnameable_key: "No se puede usar esta tecla en un atajo",
     capture_reject_duplicate: "Combinación ya asignada al otro atajo de brillo",
+    capture_notice_key_taken: "Las demás aplicaciones ya no reciben esta tecla",
 
     hotkey_status_unreachable: "No se pudo acceder al subproceso de atajos",
     hotkey_status_no_response: "El subproceso de atajos no respondió",

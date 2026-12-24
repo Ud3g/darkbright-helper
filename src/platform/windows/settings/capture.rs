@@ -14,8 +14,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, SetFocus,
-    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_F13, VK_F24, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
-    VK_MENU, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
+    VIRTUAL_KEY, VK_CONTROL, VK_END, VK_ESCAPE, VK_F1, VK_F11, VK_F13, VK_F24, VK_HOME, VK_INSERT,
+    VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RCONTROL, VK_RETURN,
+    VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DLGC_BUTTON, DLGC_WANTALLKEYS, DLGC_WANTMESSAGE, DefWindowProcW, GWLP_USERDATA, GetClientRect,
@@ -34,7 +35,8 @@ use super::dark;
 use super::guard;
 use super::layout::{CAPTURE_TEXT_INSET, ID_HK_DOWN, ID_HK_ERROR, ID_HK_UP};
 use super::window::{
-    HotkeyStatusTone, post_change, send_message, window_strings, with_window_state,
+    HotkeyStatusTone, clear_hotkey_status, post_change, send_message, window_strings,
+    with_window_state,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -70,7 +72,8 @@ use super::window::{
 //       posts SettingChanged::HotkeyUp/Down; NOT HotkeyCaptureEnded — the
 //       controller treats a rebind as its own resume (see
 //       `Controller::post_hotkey_rebind`), so posting both would resume
-//       twice.
+//       twice. A key accepted without Ctrl, Alt or Win leaves its notice on
+//       ID_HK_ERROR.
 //   capturing --rejected non-modifier keydown--> capturing (unchanged;
 //       shows an inline message on ID_HK_ERROR, no post)
 // Closing the window is the safety net under every path above: the settings
@@ -183,6 +186,16 @@ fn has_required_modifier(modifiers: HOT_KEY_MODIFIERS) -> bool {
 #[must_use]
 fn is_extended_function_key(vk: VIRTUAL_KEY) -> bool {
     (VK_F13.0..=VK_F24.0).contains(&vk.0)
+}
+
+/// F1–F11 and the navigation block are exempt too, but with a notice: many
+/// keyboards print brightness symbols on the F keys, yet other programs use
+/// all of these. The rest stays refused: nobody types, edits or moves the
+/// caret without those keys, and Windows reserves F12 for debuggers.
+#[must_use]
+fn is_noticed_single_key(vk: VIRTUAL_KEY) -> bool {
+    (VK_F1.0..=VK_F11.0).contains(&vk.0)
+        || matches!(vk, VK_INSERT | VK_HOME | VK_END | VK_PRIOR | VK_NEXT)
 }
 
 /// Four independent held/not-held modifier flags — a named struct rather
@@ -320,9 +333,12 @@ enum CaptureOutcome {
     /// A valid, non-conflicting binding, already formatted as the
     /// `config.json` string (e.g. `"Ctrl+Shift+Up"`).
     Accept(String),
+    /// As [`Self::Accept`], with the notice the status line shows for this
+    /// binding.
+    AcceptWithNotice(String, HotkeyStatusKey),
     /// Rejected; which fixed message to show on `ID_HK_ERROR`. Carrying the
     /// key rather than its already-resolved text is what lets
-    /// [`reject_capture`] remember it, so a later language switch can
+    /// [`show_capture_status`] remember it, so a later language switch can
     /// redraw the same rejection instead of leaving it in the language it
     /// was first shown in.
     Rejected(HotkeyStatusKey),
@@ -340,7 +356,9 @@ fn evaluate_candidate(
     vk: VIRTUAL_KEY,
     other_binding: &str,
 ) -> CaptureOutcome {
-    if !has_required_modifier(modifiers) && !is_extended_function_key(vk) {
+    let alone = !has_required_modifier(modifiers);
+    let noticed = alone && is_noticed_single_key(vk);
+    if alone && !noticed && !is_extended_function_key(vk) {
         return CaptureOutcome::Rejected(HotkeyStatusKey::RejectNoModifier);
     }
     let Some(candidate) = hotkey_string(modifiers, vk) else {
@@ -349,7 +367,11 @@ fn evaluate_candidate(
     if bindings_conflict(&candidate, other_binding) {
         return CaptureOutcome::Rejected(HotkeyStatusKey::RejectDuplicate);
     }
-    CaptureOutcome::Accept(candidate)
+    if noticed {
+        CaptureOutcome::AcceptWithNotice(candidate, HotkeyStatusKey::NoticeKeyTaken)
+    } else {
+        CaptureOutcome::Accept(candidate)
+    }
 }
 
 /// Extracts the virtual-key code carried in a keydown message's `wParam`
@@ -369,10 +391,7 @@ fn vk_from_wparam(wparam: WPARAM) -> VIRTUAL_KEY {
 /// successful rebind, with no way for the user to tell whether the just-
 /// shown value actually took.
 fn clear_capture_error() {
-    with_window_state(|state| {
-        state.hotkey_status_key.set(None);
-        set_text(state.hwnd, ID_HK_ERROR, "");
-    });
+    with_window_state(clear_hotkey_status);
 }
 
 /// Enters capture: focuses the control (harmless if it already has focus),
@@ -411,32 +430,42 @@ fn cancel_capture(hwnd: HWND) {
 }
 
 /// Leaves capture with a new binding: displays it (via [`set_self_text`],
-/// which repaints itself), clears any stale rejection/error text — the
-/// binding it described no longer applies, it has just been replaced — and
-/// posts the `SettingChange` the caller built. Deliberately *not*
-/// `HotkeyCaptureEnded`, since the controller treats this rebind as its own
-/// resume (see the state-machine comment at the top of this section).
-fn accept_capture(hwnd: HWND, candidate: String, change: fn(String) -> SettingChange) {
+/// which repaints itself), replaces what the status line said with
+/// `notice`, or with nothing — the binding it described no longer applies,
+/// it has just been replaced — and posts the `SettingChange` the caller
+/// built. Deliberately *not* `HotkeyCaptureEnded`, since the controller
+/// treats this rebind as its own resume (see the state-machine comment at
+/// the top of this section).
+fn accept_capture(
+    hwnd: HWND,
+    candidate: String,
+    notice: Option<HotkeyStatusKey>,
+    change: fn(String) -> SettingChange,
+) {
     with_capture_state_mut(hwnd, |cs| {
         cs.capturing = false;
         cs.live_modifiers = HOT_KEY_MODIFIERS(0);
     });
     set_self_text(hwnd, &candidate);
-    clear_capture_error();
+    match notice {
+        Some(key) => show_capture_status(key, HotkeyStatusTone::Notice),
+        None => clear_capture_error(),
+    }
     with_window_state(|state| post_change(state, change(candidate)));
 }
 
-/// Rejects a candidate without leaving capture: shows `key`'s message on the
-/// shared `ID_HK_ERROR` status line so the user can just try again, and
-/// remembers `key` so a later language switch can redraw the same rejection
-/// instead of leaving it in the language it was first shown in — see
-/// `window::handle_language_message`. Takes no `hwnd` — the capture field
-/// itself doesn't change, only the shared status line reached via
-/// `WindowState::hwnd`.
-fn reject_capture(key: HotkeyStatusKey) {
+/// Shows `key`'s message on the shared `ID_HK_ERROR` status line, as a
+/// rejection or as an accepted binding's notice, and remembers `key` so a
+/// later language switch can redraw the message instead of leaving it in the
+/// language it was first shown in — see `window::handle_language_message`.
+/// A rejection does not leave capture, so the user can just try again. Takes
+/// no `hwnd` — the capture field itself doesn't change, only the shared
+/// status line reached via `WindowState::hwnd`.
+fn show_capture_status(key: HotkeyStatusKey, tone: HotkeyStatusTone) {
     with_window_state(|state| {
         state.hotkey_status_key.set(Some(key));
-        state.hotkey_status_tone.set(HotkeyStatusTone::Error);
+        // Before the text: setting it repaints the line, which reads the tone.
+        state.hotkey_status_tone.set(tone);
         set_text(state.hwnd, ID_HK_ERROR, key.text(strings(state.lang.get())));
     });
 }
@@ -481,8 +510,11 @@ fn handle_capture_keydown(hwnd: HWND, vk: VIRTUAL_KEY) {
 
     let modifiers = live_modifier_flags();
     match evaluate_candidate(modifiers, vk, &other_binding) {
-        CaptureOutcome::Accept(candidate) => accept_capture(hwnd, candidate, change),
-        CaptureOutcome::Rejected(key) => reject_capture(key),
+        CaptureOutcome::Accept(candidate) => accept_capture(hwnd, candidate, None, change),
+        CaptureOutcome::AcceptWithNotice(candidate, notice) => {
+            accept_capture(hwnd, candidate, Some(notice), change);
+        }
+        CaptureOutcome::Rejected(key) => show_capture_status(key, HotkeyStatusTone::Error),
     }
 }
 
@@ -798,7 +830,10 @@ pub(super) unsafe extern "system" fn capture_wnd_proc(
 mod tests {
     use super::*;
     use crate::core::i18n::ENGLISH;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_F12, VK_UP};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        VK_BACK, VK_DELETE, VK_DOWN, VK_F5, VK_F12, VK_LEFT, VK_OEM_MINUS, VK_OEM_PLUS, VK_RIGHT,
+        VK_TAB, VK_UP,
+    };
 
     // ── Hotkey Capture Control (pure logic) ─────────────────────────────
     // Win32-free: no window, no live keyboard. `evaluate_candidate` calls
@@ -970,8 +1005,62 @@ mod tests {
     }
 
     #[test]
-    fn evaluate_candidate_still_requires_a_modifier_for_f12_and_letters() {
-        for vk in [VK_F12, VIRTUAL_KEY(0x42)] {
+    fn evaluate_candidate_accepts_f1_to_f11_and_the_navigation_keys_alone_with_a_notice() {
+        for (vk, name) in [
+            (VK_F1, "F1"),
+            (VK_F11, "F11"),
+            (VK_INSERT, "Insert"),
+            (VK_HOME, "Home"),
+            (VK_END, "End"),
+            (VK_PRIOR, "PageUp"),
+            (VK_NEXT, "PageDown"),
+        ] {
+            for (modifiers, prefix) in [(HOT_KEY_MODIFIERS(0), ""), (MOD_SHIFT, "Shift+")] {
+                assert_eq!(
+                    evaluate_candidate(modifiers, vk, "Ctrl+Shift+Up"),
+                    CaptureOutcome::AcceptWithNotice(
+                        format!("{prefix}{name}"),
+                        HotkeyStatusKey::NoticeKeyTaken
+                    )
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn evaluate_candidate_gives_no_notice_once_ctrl_alt_or_win_is_held() {
+        assert_eq!(
+            evaluate_candidate(MOD_CONTROL, VK_HOME, "Ctrl+Shift+Up"),
+            CaptureOutcome::Accept("Ctrl+Home".to_string())
+        );
+        assert_eq!(
+            evaluate_candidate(MOD_ALT | MOD_SHIFT, VK_F1, "Ctrl+Shift+Up"),
+            CaptureOutcome::Accept("Alt+Shift+F1".to_string())
+        );
+        assert_eq!(
+            evaluate_candidate(MOD_WIN, VK_F11, "Ctrl+Shift+Up"),
+            CaptureOutcome::Accept("Win+F11".to_string())
+        );
+    }
+
+    #[test]
+    fn evaluate_candidate_still_requires_a_modifier_for_typing_editing_and_arrow_keys_and_f12() {
+        for vk in [
+            VIRTUAL_KEY(0x42), // 'B'
+            VIRTUAL_KEY(0x37), // '7'
+            VK_OEM_PLUS,
+            VK_OEM_MINUS,
+            VK_SPACE,
+            VK_RETURN,
+            VK_TAB,
+            VK_BACK,
+            VK_DELETE,
+            VK_UP,
+            VK_DOWN,
+            VK_LEFT,
+            VK_RIGHT,
+            VK_F12,
+        ] {
             for modifiers in [HOT_KEY_MODIFIERS(0), MOD_SHIFT] {
                 assert_eq!(
                     evaluate_candidate(modifiers, vk, "Ctrl+Shift+Up"),
@@ -982,11 +1071,13 @@ mod tests {
     }
 
     #[test]
-    fn evaluate_candidate_rejects_a_bare_f13_the_other_field_already_has() {
-        assert_eq!(
-            evaluate_candidate(HOT_KEY_MODIFIERS(0), VK_F13, "f13"),
-            CaptureOutcome::Rejected(HotkeyStatusKey::RejectDuplicate)
-        );
+    fn evaluate_candidate_rejects_a_bare_key_the_other_field_already_has() {
+        for (vk, other) in [(VK_F13, "f13"), (VK_F5, "f5")] {
+            assert_eq!(
+                evaluate_candidate(HOT_KEY_MODIFIERS(0), vk, other),
+                CaptureOutcome::Rejected(HotkeyStatusKey::RejectDuplicate)
+            );
+        }
     }
 
     #[test]

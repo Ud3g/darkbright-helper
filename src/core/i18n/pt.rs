@@ -117,6 +117,7 @@ pub(crate) static PORTUGUESE: Strings = Strings {
     capture_reject_no_modifier: "Adicione Ctrl, Alt ou Win (Shift sozinho não basta)",
     capture_reject_unnameable_key: "Esta tecla não pode ser usada como tecla de atalho",
     capture_reject_duplicate: "Já atribuída à outra tecla de atalho de brilho",
+    capture_notice_key_taken: "Outros aplicativos não recebem mais esta tecla",
 
     hotkey_status_unreachable: "Thread das teclas de atalho inacessível",
     hotkey_status_no_response: "O thread das teclas de atalho não respondeu",

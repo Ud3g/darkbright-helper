@@ -121,6 +121,7 @@ pub(crate) static GREEK: Strings = Strings {
     capture_reject_no_modifier: "Προσθέστε Ctrl, Alt ή Win (μόνο το Shift δεν αρκεί)",
     capture_reject_unnameable_key: "Το πλήκτρο δεν υποστηρίζεται σε συντομεύσεις",
     capture_reject_duplicate: "Έχει ήδη αντιστοιχιστεί στην άλλη συντόμευση",
+    capture_notice_key_taken: "Οι άλλες εφαρμογές δεν λαμβάνουν πλέον αυτό το πλήκτρο",
 
     hotkey_status_unreachable: "Δεν ήταν δυνατή η επικοινωνία με το νήμα συντομεύσεων",
     hotkey_status_no_response: "Το νήμα συντομεύσεων δεν απάντησε",
