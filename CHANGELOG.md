@@ -22,6 +22,9 @@ history lives in the git log.
 - "Resync brightness every" and "Resync after inactivity" can be switched on
   again in the settings window after they were saved as off. Before, ticking
   the box saved 0, which left the resync off.
+- The screen no longer lags behind the OSD while a brightness key is held, which
+  with a small step could go on for seconds after the release. If the monitor
+  refuses the change, the OSD now shows the error for a held key too.
 - "Restore defaults" now resets the opacity and display time of the running OSD
   too. Before, the OSD kept the old values until the app was restarted.
 - An internal error in the settings window now closes only that window.

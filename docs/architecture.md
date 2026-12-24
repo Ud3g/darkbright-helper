@@ -1044,7 +1044,7 @@ the activity retry and the unknown-monitor recovery) start nothing while a
 refresh is in flight, which avoids DDC bus congestion when several of them
 fire at once. Resume, display change, a worker respawn and a feedback request
 start a pass of their own regardless, and the pass they supersede is discarded
-as stale. If a refresh result never returns (hung or dead worker), a watchdog
+as stale, or never run if it was still waiting in the worker. If a refresh result never returns (hung or dead worker), a watchdog
 aborts it after `REFRESH_TIMEOUT` so refreshes are never permanently
 suppressed.
 
@@ -1182,6 +1182,22 @@ Set either to `0` to disable that trigger. System resume, display change and fee
         → No pending (already reverted by the watchdog), success: apply as ground truth
 ```
 
+**Replaced commands are skipped.** A held key repeats about 30 times a second, several times
+faster than a monitor takes writes. So before each command the worker takes everything waiting
+in its channel and drops what a newer command has replaced (`skip_replaced` in
+`core/state.rs`):
+
+- Of several writes to one monitor, only the newest runs. The screen follows a held key in
+  larger steps and settles right after the release, and a refused write is reported while
+  the OSD is still up (at the default OSD timeout; a very short one can still hide it first).
+- Of several refreshes, only the newest runs, in the place of the oldest. A write waiting
+  between them may need the monitor handles that refresh collects, so it must not end up in
+  front of it.
+- The rest runs in order, `Shutdown` included.
+
+A dropped command sends no result. The controller needs none: it waits only for the newest write
+per monitor and the newest refresh.
+
 | Aspect | Decision | Rationale |
 |--------|----------|-----------|
 | **Update style** | Optimistic | Instant perceived responsiveness; smooth rapid adjustments |
@@ -1277,8 +1293,8 @@ with no worker at all.
 
 Dispatch is deliberately **not** gated while degraded. A false hang diagnosis
 would otherwise turn a merely slow worker into a dead one, and the queue is
-harmless: sets are correlated by sequence id, so a backlog delivered late
-reconciles to the correct final value.
+harmless: only the newest set per monitor stays in it, and sets are correlated by
+sequence id, so one delivered late still reconciles to the correct final value.
 
 | Constant | Value | Purpose |
 |---|---|---|
@@ -2522,6 +2538,13 @@ release history, not in a table here.
 1. Set both `periodic_seconds` and `inactivity_seconds` to low values
 2. Trigger conditions where multiple refresh triggers fire simultaneously
 3. **Expected**: Only one refresh executes (log shows single "Requesting monitor refresh")
+
+#### Held Key Test
+1. Set `brightness.step_percent` to 1 in config and start the application with `RUST_LOG=debug`
+2. With the monitor at 100 %, hold the brightness-down hotkey until the OSD shows about 10 %, then release it
+3. **Expected**: the screen darkens along with the OSD and settles within about half a second of the release, at the value the OSD shows. The log shows "Skipped replaced DDC commands" and neither "DDC set timed out" nor "DDC refresh timed out"
+4. If a monitor that refuses DDC/CI writes is at hand, hold the hotkey on it with `osd.timeout_ms` at its default
+5. **Expected**: the OSD shows the red error state before it hides
 
 #### Live Tray Menu Rows Test
 1. Start the application with `RUST_LOG=debug`

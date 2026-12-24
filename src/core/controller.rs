@@ -439,6 +439,12 @@ where
         self.settings.set_language(lang);
     }
 
+    /// Pushes the configured opacity and timeout to the running OSD.
+    fn apply_appearance(&mut self) {
+        self.osd
+            .set_appearance(self.config.osd.opacity, self.config.osd.timeout_ms);
+    }
+
     /// Requests a refresh of monitor list and brightness values.
     ///
     /// Sends a `RefreshAll` command to the DDC worker. The actual state
@@ -541,10 +547,11 @@ where
     /// Applies one dialog-originated setting change to the live config and
     /// (re-)arms the debounced save.
     ///
-    /// Every change lands in `config` immediately; only the OSD fields also
-    /// produce an immediate platform side effect (a live preview). The rest
-    /// take effect on the next timer tick (refresh interval fields, read
-    /// live) or on restart (logging, by design — its dialog hint says so).
+    /// Every change lands in `config` immediately. The OSD, language and hotkey
+    /// fields are also pushed to the component that holds a copy; the step and
+    /// the refresh intervals need no push, being read live. Logging takes effect
+    /// on restart (by design — its dialog hint says so). Restoring the defaults
+    /// does all of this at once.
     fn handle_setting_changed(&mut self, change: SettingChange, now: Instant) {
         match change {
             SettingChange::StepPercent(pct) => {
@@ -554,14 +561,12 @@ where
             SettingChange::OsdTimeoutMs(ms) => {
                 self.config.osd.timeout_ms = ms;
                 self.dirty.osd_timeout_ms = true;
-                self.osd
-                    .set_appearance(self.config.osd.opacity, self.config.osd.timeout_ms);
+                self.apply_appearance();
             }
             SettingChange::OsdOpacityPercent(pct) => {
                 self.config.osd.opacity = f32::from(pct) / 100.0;
                 self.dirty.osd_opacity = true;
-                self.osd
-                    .set_appearance(self.config.osd.opacity, self.config.osd.timeout_ms);
+                self.apply_appearance();
             }
             SettingChange::RefreshPeriodicSeconds(secs) => {
                 self.config.refresh.periodic_seconds = secs;
@@ -873,8 +878,7 @@ where
         let snapshot = self.settings_snapshot();
         self.settings.refresh(&snapshot);
         self.apply_language();
-        self.osd
-            .set_appearance(self.config.osd.opacity, self.config.osd.timeout_ms);
+        self.apply_appearance();
 
         let hotkeys_changed = up_before != self.config.hotkeys.brightness_up
             || down_before != self.config.hotkeys.brightness_down
@@ -1097,9 +1101,8 @@ where
     /// Starts the pass a hardware report will be built from.
     fn request_hardware_report(&mut self, now: Instant) {
         if self.report_waiting {
-            // The pass already under way began after the first click. A
-            // further one would only queue behind it in the worker and push
-            // the result out.
+            // The pass already asked for begins after the first click. A
+            // further one would only push the result out.
             log::debug!("Hardware report already waiting; request ignored");
             return;
         }

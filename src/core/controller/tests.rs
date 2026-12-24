@@ -1251,7 +1251,7 @@ fn shell_variants_are_noops_here() {
         c.handle_message(BrightnessMessage::OpenConfigFile, base)
             .unwrap()
     );
-    assert!(c.ddc.sent.is_empty());
+    assert_eq!(c.ddc.sent, []);
 }
 
 #[test]
