@@ -1023,15 +1023,7 @@ where
                 // veil would silently fight that change, so it yields. An
                 // in-flight optimistic set is newer intent than the read and
                 // suppresses the reconcile.
-                if brightness > 0 && state.overlay_opacity > 0 && state.pending.is_none() {
-                    state.overlay_opacity = 0;
-                    self.overlay.remove(&monitor_id);
-                    log::info!(
-                        monitor:% = monitor_id.base_display_name(),
-                        brightness = brightness;
-                        "Cleared dimming overlay after external brightness change"
-                    );
-                }
+                Self::clear_lit_overlay(&mut self.overlay, &monitor_id, state);
             } else {
                 log::info!(monitor:% = monitor_id.base_display_name(); "New monitor detected");
                 log::debug!(monitor_id:% = monitor_id.full_identity(); "New monitor identity");
@@ -1385,7 +1377,7 @@ where
         {
             log::error!(error:% = e; "Overlay update failed; reverting optimistic value");
             if let Some(state) = self.states.get_mut(&target_id) {
-                state.force_revert();
+                Self::undo_pending(&mut self.overlay, &target_id, state);
             }
             self.show_error_on_visible_osd();
             // Handled, so reported as handled: the value is reverted and the
@@ -1431,7 +1423,7 @@ where
             }) {
                 log::error!(error:% = e; "DDC worker send failed; reverting optimistic value");
                 if let Some(state) = self.states.get_mut(&target_id) {
-                    state.force_revert();
+                    Self::undo_pending(&mut self.overlay, &target_id, state);
                 }
                 self.show_error_on_visible_osd();
             }
@@ -1440,11 +1432,35 @@ where
         Ok(())
     }
 
+    /// Removes a monitor's overlay if, with nothing pending, its hardware is
+    /// above 0%: "Crossover Threshold: 0%" in `docs/architecture.md` allows
+    /// the overlay at 0% only, and a write to 0 that did not take hold leaves
+    /// one behind.
+    fn clear_lit_overlay(overlay: &mut Ovl, id: &MonitorId, state: &mut MonitorState) {
+        if state.pending.is_some() || state.cached_brightness == 0 || state.overlay_opacity == 0 {
+            return;
+        }
+        state.overlay_opacity = 0;
+        overlay.remove(id);
+        log::info!(
+            monitor:% = id.base_display_name(),
+            brightness = state.cached_brightness;
+            "Cleared dimming overlay above a lit screen"
+        );
+    }
+
+    /// Undoes a monitor's pending write, along with an overlay raised for it.
+    fn undo_pending(overlay: &mut Ovl, id: &MonitorId, state: &mut MonitorState) {
+        state.force_revert();
+        Self::clear_lit_overlay(overlay, id, state);
+    }
+
     /// Handles the result of a DDC brightness set operation.
     ///
     /// Reconciles the result against the monitor's pending set by sequence id.
     /// A confirmed or authoritative-late result refreshes the OSD; a revert
-    /// shows the error state; a stale result is dropped.
+    /// shows the error state; the success of an older set leaves the OSD on
+    /// the pending value; any other result is dropped.
     ///
     /// # Errors
     ///
@@ -1468,6 +1484,9 @@ where
         match state.apply_set_result(seq, value, success) {
             SetOutcome::Confirmed | SetOutcome::GroundTruth => {
                 log::debug!(monitor_id:% = monitor_id, brightness = value; "DDC confirmed brightness");
+                // A late success above 0 can find the overlay of a set that
+                // was undone at 0.
+                Self::clear_lit_overlay(&mut self.overlay, monitor_id, state);
                 if self.osd.is_visible() {
                     self.osd.update(state)?;
                 }
@@ -1476,9 +1495,13 @@ where
                 let error_msg = error.unwrap_or("unknown error");
                 log::error!(monitor:% = monitor_id.base_display_name(), target_brightness = value, error = error_msg; "DDC failed to set brightness");
                 log::debug!(monitor_id:% = monitor_id.full_identity(); "DDC set failure identity");
+                Self::clear_lit_overlay(&mut self.overlay, monitor_id, state);
                 if self.osd.is_visible() {
                     self.osd.update_error(state)?;
                 }
+            }
+            SetOutcome::EarlierSuccess => {
+                log::debug!(monitor_id:% = monitor_id, brightness = value, seq = seq; "DDC confirmed a brightness a newer set has replaced");
             }
             SetOutcome::Ignored => {
                 log::debug!(monitor_id:% = monitor_id, seq = seq; "Ignoring stale/irrelevant DDC result");
@@ -1564,7 +1587,7 @@ where
         if !timed_out.is_empty() {
             for id in &timed_out {
                 if let Some(state) = self.states.get_mut(id) {
-                    state.force_revert();
+                    Self::undo_pending(&mut self.overlay, id, state);
                 }
                 log::error!(monitor:% = id.base_display_name(); "DDC set timed out with no result; reverted");
                 log::debug!(monitor_id:% = id.full_identity(); "Timed-out set identity");
@@ -1600,10 +1623,10 @@ where
         self.settle_report_without_refresh();
     }
 
-    /// Force-reverts every pending set (used after a worker respawn).
+    /// Undoes every pending set: the worker that held them has died.
     fn reconcile_all_pending(&mut self) {
-        for state in self.states.values_mut() {
-            state.force_revert();
+        for (id, state) in &mut self.states {
+            Self::undo_pending(&mut self.overlay, id, state);
         }
         self.show_error_on_visible_osd();
     }

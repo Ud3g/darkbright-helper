@@ -1194,7 +1194,8 @@ Set either to `0` to disable that trigger. System resume, display change and fee
 [async] Main thread receives DdcSetResult (correlated by seq)
         → Matching seq, success: promote pending → cached, update OSD
         → Matching seq, failure: revert pending, show OSD error state
-        → Stale seq (a newer set is in flight): ignore
+        → Older seq (a newer set is in flight), success: update cached, leave pending and OSD alone
+        → Older seq, failure: ignore
         → No pending (already reverted by the watchdog), success: apply as ground truth
 ```
 
@@ -1250,7 +1251,9 @@ honours writes ends up known without ever having been read. The hardware report 
 - DDC worker owns all `DdcMonitor` instances
 - On a seq-matching `DdcSetResult(success)`: the pending value is promoted to cached
 - On a seq-matching `DdcSetResult(failure)`: the optimistic value is reverted
-- A success arriving with no matching pending (already reverted by the watchdog) is applied as ground truth; other non-matching results are ignored as stale
+- A success for a set older than the pending one updates the cached value, which then counts as known, and leaves the pending set and the OSD alone. The monitor took that write, so it is where a held key's burst stands if the newest set then fails; without it the app would fall back to the value from before the burst
+- A success arriving with nothing pending (already reverted by the watchdog) is applied as ground truth
+- Any other failure is ignored as stale
 
 ### 11. Error Handling: Strict
 
@@ -1260,6 +1263,15 @@ If DDC communication fails after retries, the application does **not** fall back
 - Prevents loss of contrast ratio (software dimming washes out blacks)
 - Avoids state desynchronization (user thinks brightness is 50%, backlight is actually 100%)
 - Ensures the user is aware of hardware communication failures via the OSD error indicator
+
+**An undone write takes its overlay along.** A press that crosses 0% raises the overlay while
+the write to 0 is still pending. If that write is undone, for whatever reason (refused, timed
+out, lost with the worker, never sent), and the monitor is left above 0%, its backlight is
+still on, so the overlay is removed with the write. The same happens when a late success shows
+the monitor above 0%. With no write pending, an overlay exists only at 0% hardware; a refresh
+read holds to the same rule ("Overlay Reconcile on External Change"). A monitor above 0% that
+refuses every write can therefore not be dimmed: an overlay raised by a held key is gone again
+once the refusal arrives, and the OSD shows the error.
 
 ### 12. Worker Supervision & State Watchdog
 
@@ -2560,7 +2572,7 @@ release history, not in a table here.
 2. With the monitor at 100 %, hold the brightness-down hotkey until the OSD shows about 10 %, then release it
 3. **Expected**: the screen darkens along with the OSD and settles within about half a second of the release, at the value the OSD shows. The log shows "Skipped replaced DDC commands" and neither "DDC set timed out" nor "DDC refresh timed out"
 4. If a monitor that refuses DDC/CI writes is at hand, hold the hotkey on it with `osd.timeout_ms` at its default
-5. **Expected**: the OSD shows the red error state before it hides
+5. **Expected**: the OSD shows the red error state before it hides, and once the key is released no dimming overlay stays on the screen, however long it was held
 
 #### Live Tray Menu Rows Test
 1. Start the application with `RUST_LOG=debug`
