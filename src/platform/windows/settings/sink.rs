@@ -775,6 +775,8 @@ mod tests {
     #[track_caller]
     fn send_with(target: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) {
         let patience = u32::try_from(PATIENCE.as_millis()).unwrap();
+        // SAFETY: a handle in `wparam` or `lparam` is the caller's to keep
+        // valid; the message is handled, or given up on, before this returns.
         let answered = unsafe {
             SendMessageTimeoutW(
                 target,
@@ -970,9 +972,9 @@ mod tests {
             send(edit, WM_KILLFOCUS);
         }
 
-        /// Presses `key` in hotkey field `id`. No modifier comes with it
-        /// unless one is really held down: the field reads them from its
-        /// thread's keyboard state, and no test gives that thread a key.
+        /// Presses `key` in hotkey field `id`. No modifier comes with it:
+        /// the field reads them from its thread's keyboard state, which a
+        /// test run empties (`present_settings_window`).
         #[track_caller]
         fn press(&self, id: u16, key: VIRTUAL_KEY) {
             let key = WPARAM(usize::from(key.0));
@@ -1139,6 +1141,19 @@ mod tests {
         open.sink.hotkey_notice("a notice from the controller");
         open.assert_shows(ID_HK_ERROR, "a notice from the controller");
         assert_eq!(open.status_colour(), notice);
+    }
+
+    #[test]
+    fn restore_defaults_leaves_an_error_on_the_status_line() {
+        let _one = one_real_window();
+        let mut open = OpenWindow::new();
+        open.sink.hotkey_error("Ctrl+Shift+Up is taken");
+        open.assert_shows(ID_HK_ERROR, "Ctrl+Shift+Up is taken");
+
+        open.click(ID_RESTORE);
+
+        assert_eq!(open.text_of(ID_HK_ERROR), "Ctrl+Shift+Up is taken");
+        assert_eq!(open.changes(), [SettingChange::RestoreDefaults]);
     }
 
     #[test]

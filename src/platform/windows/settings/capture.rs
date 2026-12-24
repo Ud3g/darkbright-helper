@@ -30,13 +30,13 @@ use crate::core::i18n::{HotkeyStatusKey, Strings, strings};
 use crate::core::state::{BrightnessMessage, SettingChange};
 
 use super::super::hotkey::{bindings_conflict, hotkey_string, parse_hotkey};
-use super::controls::{get_text, set_text, wide, window_text};
+use super::controls::{get_text, wide, window_text};
 use super::dark;
 use super::guard;
-use super::layout::{CAPTURE_TEXT_INSET, ID_HK_DOWN, ID_HK_ERROR, ID_HK_UP};
+use super::layout::{CAPTURE_TEXT_INSET, ID_HK_DOWN, ID_HK_UP};
 use super::window::{
-    HotkeyStatusTone, clear_hotkey_status, post_change, send_message, window_strings,
-    with_window_state,
+    HotkeyStatusTone, clear_hotkey_status, post_change, send_message, show_hotkey_status,
+    window_strings, with_window_state,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -72,8 +72,8 @@ use super::window::{
 //       posts SettingChanged::HotkeyUp/Down; NOT HotkeyCaptureEnded — the
 //       controller treats a rebind as its own resume (see
 //       `Controller::post_hotkey_rebind`), so posting both would resume
-//       twice. A key accepted without Ctrl, Alt or Win leaves its notice on
-//       ID_HK_ERROR.
+//       twice. F1–F11 or a navigation key accepted without Ctrl, Alt or
+//       Win leaves a notice on ID_HK_ERROR.
 //   capturing --rejected non-modifier keydown--> capturing (unchanged;
 //       shows an inline message on ID_HK_ERROR, no post)
 // Closing the window is the safety net under every path above: the settings
@@ -188,12 +188,11 @@ fn is_extended_function_key(vk: VIRTUAL_KEY) -> bool {
     (VK_F13.0..=VK_F24.0).contains(&vk.0)
 }
 
-/// F1–F11 and the navigation block are exempt too, but with a notice: many
-/// keyboards print brightness symbols on the F keys, yet other programs use
-/// all of these. The rest stays refused: nobody types, edits or moves the
-/// caret without those keys, and Windows reserves F12 for debuggers.
+/// F1–F11 and the navigation block are exempt too, but with a notice: other
+/// programs do use these keys. "Hotkey String Format" in
+/// `docs/architecture.md` lists the three groups and the reason for each.
 #[must_use]
-fn is_noticed_single_key(vk: VIRTUAL_KEY) -> bool {
+fn is_exempt_with_notice(vk: VIRTUAL_KEY) -> bool {
     (VK_F1.0..=VK_F11.0).contains(&vk.0)
         || matches!(vk, VK_INSERT | VK_HOME | VK_END | VK_PRIOR | VK_NEXT)
 }
@@ -331,11 +330,9 @@ fn capture_display_text(
 #[derive(Debug, Clone, PartialEq)]
 enum CaptureOutcome {
     /// A valid, non-conflicting binding, already formatted as the
-    /// `config.json` string (e.g. `"Ctrl+Shift+Up"`).
-    Accept(String),
-    /// As [`Self::Accept`], with the notice the status line shows for this
-    /// binding.
-    AcceptWithNotice(String, HotkeyStatusKey),
+    /// `config.json` string (e.g. `"Ctrl+Shift+Up"`), and the notice the
+    /// status line shows for it, if it has one.
+    Accept(String, Option<HotkeyStatusKey>),
     /// Rejected; which fixed message to show on `ID_HK_ERROR`. Carrying the
     /// key rather than its already-resolved text is what lets
     /// [`show_capture_status`] remember it, so a later language switch can
@@ -356,22 +353,20 @@ fn evaluate_candidate(
     vk: VIRTUAL_KEY,
     other_binding: &str,
 ) -> CaptureOutcome {
-    let alone = !has_required_modifier(modifiers);
-    let noticed = alone && is_noticed_single_key(vk);
-    if alone && !noticed && !is_extended_function_key(vk) {
+    let notice = if has_required_modifier(modifiers) || is_extended_function_key(vk) {
+        None
+    } else if is_exempt_with_notice(vk) {
+        Some(HotkeyStatusKey::NoticeKeyTaken)
+    } else {
         return CaptureOutcome::Rejected(HotkeyStatusKey::RejectNoModifier);
-    }
+    };
     let Some(candidate) = hotkey_string(modifiers, vk) else {
         return CaptureOutcome::Rejected(HotkeyStatusKey::RejectUnnameableKey);
     };
     if bindings_conflict(&candidate, other_binding) {
         return CaptureOutcome::Rejected(HotkeyStatusKey::RejectDuplicate);
     }
-    if noticed {
-        CaptureOutcome::AcceptWithNotice(candidate, HotkeyStatusKey::NoticeKeyTaken)
-    } else {
-        CaptureOutcome::Accept(candidate)
-    }
+    CaptureOutcome::Accept(candidate, notice)
 }
 
 /// Extracts the virtual-key code carried in a keydown message's `wParam`
@@ -463,10 +458,8 @@ fn accept_capture(
 /// status line reached via `WindowState::hwnd`.
 fn show_capture_status(key: HotkeyStatusKey, tone: HotkeyStatusTone) {
     with_window_state(|state| {
-        state.hotkey_status_key.set(Some(key));
-        // Before the text: setting it repaints the line, which reads the tone.
-        state.hotkey_status_tone.set(tone);
-        set_text(state.hwnd, ID_HK_ERROR, key.text(strings(state.lang.get())));
+        let text = key.text(strings(state.lang.get()));
+        show_hotkey_status(state, Some(key), tone, text);
     });
 }
 
@@ -510,9 +503,8 @@ fn handle_capture_keydown(hwnd: HWND, vk: VIRTUAL_KEY) {
 
     let modifiers = live_modifier_flags();
     match evaluate_candidate(modifiers, vk, &other_binding) {
-        CaptureOutcome::Accept(candidate) => accept_capture(hwnd, candidate, None, change),
-        CaptureOutcome::AcceptWithNotice(candidate, notice) => {
-            accept_capture(hwnd, candidate, Some(notice), change);
+        CaptureOutcome::Accept(candidate, notice) => {
+            accept_capture(hwnd, candidate, notice, change);
         }
         CaptureOutcome::Rejected(key) => show_capture_status(key, HotkeyStatusTone::Error),
     }
@@ -967,7 +959,7 @@ mod tests {
     #[test]
     fn evaluate_candidate_accepts_a_valid_non_conflicting_binding() {
         let outcome = evaluate_candidate(MOD_CONTROL, VIRTUAL_KEY(0x42), "Ctrl+Shift+Up"); // Ctrl+B
-        assert_eq!(outcome, CaptureOutcome::Accept("Ctrl+B".to_string()));
+        assert_eq!(outcome, CaptureOutcome::Accept("Ctrl+B".to_string(), None));
     }
 
     #[test]
@@ -998,14 +990,14 @@ mod tests {
             ] {
                 assert_eq!(
                     evaluate_candidate(modifiers, vk, "Ctrl+Shift+Up"),
-                    CaptureOutcome::Accept(format!("{prefix}{name}"))
+                    CaptureOutcome::Accept(format!("{prefix}{name}"), None)
                 );
             }
         }
     }
 
     #[test]
-    fn evaluate_candidate_accepts_f1_to_f11_and_the_navigation_keys_alone_with_a_notice() {
+    fn evaluate_candidate_accepts_f1_to_f11_and_navigation_keys_with_a_notice() {
         for (vk, name) in [
             (VK_F1, "F1"),
             (VK_F11, "F11"),
@@ -1018,9 +1010,9 @@ mod tests {
             for (modifiers, prefix) in [(HOT_KEY_MODIFIERS(0), ""), (MOD_SHIFT, "Shift+")] {
                 assert_eq!(
                     evaluate_candidate(modifiers, vk, "Ctrl+Shift+Up"),
-                    CaptureOutcome::AcceptWithNotice(
+                    CaptureOutcome::Accept(
                         format!("{prefix}{name}"),
-                        HotkeyStatusKey::NoticeKeyTaken
+                        Some(HotkeyStatusKey::NoticeKeyTaken)
                     )
                 );
             }
@@ -1031,15 +1023,15 @@ mod tests {
     fn evaluate_candidate_gives_no_notice_once_ctrl_alt_or_win_is_held() {
         assert_eq!(
             evaluate_candidate(MOD_CONTROL, VK_HOME, "Ctrl+Shift+Up"),
-            CaptureOutcome::Accept("Ctrl+Home".to_string())
+            CaptureOutcome::Accept("Ctrl+Home".to_string(), None)
         );
         assert_eq!(
             evaluate_candidate(MOD_ALT | MOD_SHIFT, VK_F1, "Ctrl+Shift+Up"),
-            CaptureOutcome::Accept("Alt+Shift+F1".to_string())
+            CaptureOutcome::Accept("Alt+Shift+F1".to_string(), None)
         );
         assert_eq!(
             evaluate_candidate(MOD_WIN, VK_F11, "Ctrl+Shift+Up"),
-            CaptureOutcome::Accept("Win+F11".to_string())
+            CaptureOutcome::Accept("Win+F11".to_string(), None)
         );
     }
 
@@ -1116,6 +1108,6 @@ mod tests {
         // Matches bindings_conflict's own permissiveness: an unparseable
         // "other" binding never blocks a capture.
         let outcome = evaluate_candidate(MOD_CONTROL, VK_UP, "garbage");
-        assert_eq!(outcome, CaptureOutcome::Accept("Ctrl+Up".to_string()));
+        assert_eq!(outcome, CaptureOutcome::Accept("Ctrl+Up".to_string(), None));
     }
 }

@@ -639,10 +639,13 @@ Without one of the three, where `Shift` alone does not count, the key decides:
 The notice appears on the hotkey status line, in the hint grey, once the key is accepted. It is
 a notice and not a confirmation dialog because the binding is as easily undone as it was set,
 and because a message box would take the focus from the capture field, which cancels the
-capture. A refused registration replaces the notice with the error; a successful one leaves it
-standing. The next capture clears the line, and so does "Restore defaults", after which the
-notice would describe a binding that is gone. A hotkey written into `config.json` by hand gets
-no notice.
+capture. A refused registration replaces the notice with the error. A successful one leaves it
+standing, with one exception: while brightness-key interception is switched on but unavailable,
+every successful registration reports that in a notice of its own, which takes the line. The
+next capture clears the line. "Restore defaults" removes the notice too, since it would
+describe a binding that is gone, but leaves an error where it is: bindings that were the
+defaults already are not registered again, so nothing would bring a still-true error back. A
+hotkey written into `config.json` by hand gets no notice.
 
 **Merge Strategy: Per-Field Defaults**
 
@@ -2681,12 +2684,12 @@ release history, not in a table here.
 
 #### Settings Window Test
 
-The controller's own logic (every `SettingChanged` variant, debounced save timing, rebind success/failure/revert, the capture-suspension reconciliation rules, restore-defaults, the merge-on-external-change save path) is covered by controller unit tests against fake seams, the footer links' click, keyboard and focus behaviour by tests in `settings/window.rs` that drive a real `SysLink` in a window that is never shown, its keys routed through `IsDialogMessageW`, and how the settings thread opens, publishes, refreshes and closes its window by tests in `settings/sink.rs` that run the real window, never shown either: a second `open` leaves one window, a `refresh`, a hotkey error and a notice arrive in its controls, the two resync checkboxes show and post the right seconds when they are switched off and on, and a key bound on its own leaves its notice on the status line until the next capture or "Restore defaults". What remains — real window behaviour, real theming, real hardware timing — is manual, carried over from the settings-window design spec's Testing section:
+The controller's own logic (every `SettingChanged` variant, debounced save timing, rebind success/failure/revert, the capture-suspension reconciliation rules, restore-defaults, the merge-on-external-change save path) is covered by controller unit tests against fake seams, the footer links' click, keyboard and focus behaviour by tests in `settings/window.rs` that drive a real `SysLink` in a window that is never shown, its keys routed through `IsDialogMessageW`, and how the settings thread opens, publishes, refreshes and closes its window by tests in `settings/sink.rs` that run the real window, never shown either: a second `open` leaves one window, a `refresh`, a hotkey error and a notice arrive in its controls, the two resync checkboxes show and post the right seconds when they are switched off and on, and a key bound on its own leaves its notice on the status line, in a notice's colour, until the next capture or "Restore defaults", which leaves an error alone. What remains — real window behaviour, real theming, real hardware timing — is manual, carried over from the settings-window design spec's Testing section:
 
 - Live light/dark switch with the dialog open
 - Dragging across monitors with different DPI
 - Hotkey capture, including a conflicting global hotkey, and `F13` on its own (simulate the key press if the keyboard has no such key)
-- `F5` on its own in a hotkey field: it is accepted, and the status line says in grey that other programs no longer receive the key. Press F5 in a program that uses it (a browser reloads the page): the brightness changes and the program does nothing. Click a hotkey field: the notice is gone. Press `F5` again, then click Restore defaults and answer OK: the notice goes with the binding
+- `F5` on its own in a hotkey field: it is accepted, and the status line says in grey that other programs no longer receive the key. Press F5 in a program that uses it (a browser reloads the page): the brightness changes and the program does nothing. Click the same hotkey field: the notice is gone. Press `F5` again, then click Restore defaults and answer OK: the notice goes with the binding. An error on that line (bind a combination another program owns) stays through Restore defaults
 - Rebinding repeatedly within a minute (the crash-loop gate must stay untouched)
 - Rebinding one action while the other keeps its combination
 - Rebind → kill the hotkey thread → verify the *new* binding survives the respawn
@@ -2723,7 +2726,7 @@ The tests in `settings/sink.rs` run the real settings window on a thread of its 
 - In Traditional Chinese the underline of the two links (開啟設定檔 · 開啟記錄資料夾) runs through the bottom strokes of characters such as 檔, 錄 and 夾 rather than below them. The link control puts it where Microsoft JhengHei UI's metrics say; that is accepted (#112), not a finding.
 - The tray menu, the tooltip, the title bar and message boxes are drawn by Windows in the system's font, not in the language's face. On a Windows whose display language is the chosen one they look like the rest of Windows. With a fixed choice that differs from the OS language (Korean on a German Windows, say) their CJK text comes from the system's font-link chain and may differ in weight from the settings window; that is expected, not a bug. Check that they are translated and that the tray rows show the language's key names.
 - For these four languages, most of the checks above are run as an agent-driven screenshot pass against a development build under an isolated config (#100 for Japanese, #104 for Korean and both Chinese variants): the settings window per language, theme and scale; the picker; the font on a live switch; a Shift+A rejection on the status line; a long binding such as `Ctrl+Alt+Shift+Backspace` in a capture field; the tray menu. Left to a human eye: the OSD error row and a degraded tooltip, which need a monitor that refuses DDC/CI or a failing subsystem; the surfaces Windows draws on a Windows whose display language is one of the four; and whether the text reads naturally to a native speaker.
-- Click a hotkey field, press Shift+A to show its rejection, then switch Settings → Language before it clears: the rejection reappears in the new language — never left showing the language it was first shown in. Press Esc and F5 for the notice of a key bound on its own, and switch again: the notice follows too, and stays grey.
+- Click a hotkey field, press Shift+A to show its rejection, then switch Settings → Language before it clears: the rejection reappears in the new language — never left showing the language it was first shown in. Then click the hotkey field again, press F5 for the notice of a key bound on its own, and switch once more: the notice follows too, and stays grey.
 - Note any German label that still truncates: with the measured layout described in §14 in place, truncation here points at a bug in the planner or in one of `CONTROLS`' authored floors, not at a width that needs enlarging by hand.
 
 #### Measured Layout at High DPI (German) Test

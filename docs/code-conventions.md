@@ -575,8 +575,10 @@ the whole list:
   window messages and a real `SettingsSinkImpl`, because whether Settings can be opened again
   after a close or a panic is decided by a thread, a message loop and a window handle acting
   together, which the slot's and the guard's own tests each see only half of. The window is
-  never shown, and it stays disabled so that it refuses the keyboard focus and with it the
-  foreground (`ON_SCREEN` in `settings/window.rs`). Two
+  never shown, it stays disabled so that it refuses the keyboard focus and with it the
+  foreground, its keyboard state starts empty so that a hotkey capture sees no modifier
+  someone happens to hold, and its "Restore defaults" confirmation counts as answered with OK
+  instead of opening a message box (`ON_SCREEN` in `settings/window.rs`). Two
   things exist for these tests alone and are compiled out of every other build: a window
   message whose handler panics, and a hook run at the end of window creation. The tests share
   one lock, so the process has one settings window at a time.
