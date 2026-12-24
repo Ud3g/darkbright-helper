@@ -5,6 +5,11 @@ history lives in the git log.
 
 ## [Unreleased]
 
+### Added
+
+- F13–F24 can be used as hotkeys. The settings window accepts them without
+  Ctrl, Alt or Win too, which suits programmable keyboards.
+
 ### Fixed
 
 - Saving settings no longer deletes keys in `config.json` that the app does not
