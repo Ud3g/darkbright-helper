@@ -19,6 +19,9 @@ history lives in the git log.
 - Settings edited by hand in `config.json` while the app runs are no longer
   lost when other settings are changed in the settings window. Before, the
   first save kept them and the next one removed them.
+- "Resync brightness every" and "Resync after inactivity" can be switched on
+  again in the settings window after they were saved as off. Before, ticking
+  the box saved 0, which left the resync off.
 - An internal error in the settings window now closes only that window.
   Hotkeys, OSD and dimming keep working, and Settings can be opened again
   from the tray. Before, such an error ended the whole app.

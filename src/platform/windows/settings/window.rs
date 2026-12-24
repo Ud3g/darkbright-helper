@@ -568,18 +568,18 @@ pub(super) struct WindowState {
     /// `focusable_child` for why a stale or now-disabled handle here is
     /// never trusted blindly.
     last_focus: Cell<isize>,
-    /// Last non-zero periodic-resync value the dialog has shown this
-    /// session — what re-checking "Resync brightness every" restores.
+    /// Last non-zero periodic-resync value the dialog has had this session,
+    /// or the default if it opened with the resync off — what re-checking
+    /// "Resync brightness every" restores.
     last_periodic: Cell<u32>,
     /// Same session memory for "Resync after ... of inactivity".
     last_inactivity: Cell<u32>,
-    /// What `commit_numeric_field` last actually posted for each of the
-    /// five numeric fields — `None` until the first real post this session.
-    /// `apply_snapshot` seeds these from what it just displayed (so a
-    /// tab-through right after opening isn't a "change" either), and
-    /// `commit_numeric_field` compares its clamped value against the
-    /// matching cell to skip a redundant `SettingChange`: tabbing through
-    /// without editing, or the spurious `EN_KILLFOCUS` a spinner click
+    /// What was last posted for each of the five numeric fields, by
+    /// `commit_numeric_field` or by a resync checkbox. `apply_snapshot`
+    /// seeds these from what it just displayed (so a tab-through right after
+    /// opening isn't a "change" either), and `commit_numeric_field` compares
+    /// its clamped value against the matching cell to skip a redundant
+    /// `SettingChange`: tabbing through without editing, or the spurious `EN_KILLFOCUS` a spinner click
     /// fires when it steals focus from the edit right before its own
     /// `UDN_DELTAPOS`, would otherwise both post twice for one real change.
     last_posted_step: Cell<Option<u32>>,
@@ -1141,10 +1141,9 @@ fn clamp_after_delta(pos: u32, delta: i32, min: u32, max: u32) -> u32 {
     u32::try_from(next.clamp(i64::from(min), i64::from(max))).unwrap_or(min)
 }
 
-/// What session memory should hold for a checkbox-gated 0-or-value field:
-/// `snapshot_value` unchanged if it is nonzero, otherwise `default`. This is
-/// the "re-checking after the dialog opened at 0 falls back to the default"
-/// rule, applied both at population time and after every later refresh.
+/// What a checkbox-gated 0-or-value field displays after a population:
+/// `snapshot_value` unchanged if it is nonzero, otherwise `default`. Session
+/// memory takes it over only while the checkbox is on.
 #[must_use]
 fn remembered_seconds(snapshot_value: u32, default: u32) -> u32 {
     if snapshot_value == 0 {
@@ -1333,7 +1332,10 @@ fn handle_resync_checkbox_click(hwnd: HWND) {
     } else {
         0
     };
-    with_window_state(|state| post_change(state, SettingChange::RefreshPeriodicSeconds(value)));
+    with_window_state(|state| {
+        state.last_posted_periodic.set(Some(value));
+        post_change(state, SettingChange::RefreshPeriodicSeconds(value));
+    });
 }
 
 /// `ID_INACT_CHECK` (`BN_CLICKED`): same behaviour as
@@ -1350,7 +1352,10 @@ fn handle_inactivity_checkbox_click(hwnd: HWND) {
     } else {
         0
     };
-    with_window_state(|state| post_change(state, SettingChange::RefreshInactivitySeconds(value)));
+    with_window_state(|state| {
+        state.last_posted_inactivity.set(Some(value));
+        post_change(state, SettingChange::RefreshInactivitySeconds(value));
+    });
 }
 
 /// `ID_AUTOSTART` (`BN_CLICKED`): toggle Windows autostart directly against
@@ -1881,11 +1886,12 @@ pub(super) fn create_settings_window(
         // No control has ever had focus yet, so there is nothing to
         // restore to until the first WM_ACTIVATE deactivate records one.
         last_focus: Cell::new(0),
-        // apply_snapshot (right below) overwrites every one of these before
-        // the window is ever shown or focusable, so the placeholder values
-        // here never reach a user-visible codepath.
-        last_periodic: Cell::new(0),
-        last_inactivity: Cell::new(0),
+        // apply_snapshot (right below) leaves these two alone for a resync
+        // that is off, so ticking its box then starts from the default.
+        last_periodic: Cell::new(DEFAULT_REFRESH_PERIODIC_SECONDS),
+        last_inactivity: Cell::new(DEFAULT_REFRESH_INACTIVITY_SECONDS),
+        // Placeholders: apply_snapshot sets every one of these before the
+        // window is ever shown or focusable.
         last_posted_step: Cell::new(None),
         last_posted_timeout: Cell::new(None),
         last_posted_opacity: Cell::new(None),

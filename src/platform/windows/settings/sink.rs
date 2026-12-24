@@ -430,17 +430,21 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, FindWindowExW, GUITHREADINFO, GetDlgItem, GetForegroundWindow,
+        BM_CLICK, CreateWindowExW, FindWindowExW, GUITHREADINFO, GetDlgItem, GetForegroundWindow,
         GetGUIThreadInfo, GetWindowThreadProcessId, HWND_MESSAGE, IsWindow, IsWindowVisible,
         PM_NOREMOVE, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SendMessageW, WINDOW_EX_STYLE,
-        WINDOW_STYLE, WM_CLOSE, WM_LBUTTONDOWN, WM_NULL,
+        WINDOW_STYLE, WM_CLOSE, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_NULL, WM_SETFOCUS,
     };
     use windows::core::{PCWSTR, w};
 
     use crate::core::i18n::LanguageSetting;
+    use crate::core::state::SettingChange;
 
-    use super::super::controls::get_text;
-    use super::super::layout::{ID_HK_ERROR, ID_HK_UP, ID_STEP_EDIT};
+    use super::super::controls::{get_text, set_text};
+    use super::super::layout::{
+        ID_HK_ERROR, ID_HK_UP, ID_INACT_CHECK, ID_INACT_EDIT, ID_RESYNC_CHECK, ID_RESYNC_EDIT,
+        ID_STEP_EDIT,
+    };
     use super::super::window::{INTERRUPT_CREATION, SETTINGS_CLASS_NAME};
 
     use super::*;
@@ -755,6 +759,26 @@ mod tests {
             .expect("the window takes a posted message");
     }
 
+    /// Sends `msg` and waits until it is handled. A settings thread that
+    /// no longer answers fails the test here instead of blocking it for
+    /// good.
+    #[track_caller]
+    fn send(target: HWND, msg: u32) {
+        let patience = u32::try_from(PATIENCE.as_millis()).unwrap();
+        let answered = unsafe {
+            SendMessageTimeoutW(
+                target,
+                msg,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                patience,
+                None,
+            )
+        };
+        assert_ne!(answered.0, 0, "the settings thread no longer answers");
+    }
+
     fn exists(hwnd: HWND) -> bool {
         unsafe { IsWindow(Some(hwnd)) }.as_bool()
     }
@@ -893,10 +917,14 @@ mod tests {
 
     impl OpenWindow {
         fn new() -> Self {
+            Self::showing(&snapshot())
+        }
+
+        fn showing(snapshot: &SettingsSnapshot) -> Self {
             let (tx, controller) = channel();
             let mut sink = SettingsSinkImpl::new(tx);
             let started = Instant::now();
-            sink.open(&snapshot());
+            sink.open(snapshot);
             let hwnd = wait_for(|| sink.target_hwnd()).expect("`open` publishes a window");
             Self {
                 sink,
@@ -906,25 +934,47 @@ mod tests {
             }
         }
 
-        /// Control `id`'s text. Reading it across threads waits for the
-        /// settings thread, so one that no longer answers fails the test
-        /// here instead of blocking the read for good.
+        #[track_caller]
+        fn control(&self, id: u16) -> HWND {
+            unsafe { GetDlgItem(Some(self.hwnd), i32::from(id)) }.expect("the window has it")
+        }
+
+        /// Control `id`'s text, read only once the settings thread answers.
         #[track_caller]
         fn text_of(&self, id: u16) -> String {
-            let patience = u32::try_from(PATIENCE.as_millis()).unwrap();
-            let answered = unsafe {
-                SendMessageTimeoutW(
-                    self.hwnd,
-                    WM_NULL,
-                    WPARAM(0),
-                    LPARAM(0),
-                    SMTO_ABORTIFHUNG,
-                    patience,
-                    None,
-                )
-            };
-            assert_ne!(answered.0, 0, "the settings thread no longer answers");
+            send(self.hwnd, WM_NULL);
             get_text(self.hwnd, id)
+        }
+
+        #[track_caller]
+        fn click(&self, id: u16) {
+            send(self.control(id), BM_CLICK);
+        }
+
+        /// Moves through edit `id` as Tab does. The edit is told so directly:
+        /// the hidden window never gets the real keyboard focus.
+        #[track_caller]
+        fn tab_through(&self, id: u16) {
+            let edit = self.control(id);
+            send(edit, WM_SETFOCUS);
+            send(edit, WM_KILLFOCUS);
+        }
+
+        #[track_caller]
+        fn type_into(&self, id: u16, value: u32) {
+            set_text(self.hwnd, id, &value.to_string());
+            self.tab_through(id);
+        }
+
+        /// The setting changes the controller was sent since the last call.
+        fn changes(&self) -> Vec<SettingChange> {
+            self.controller
+                .try_iter()
+                .filter_map(|message| match message {
+                    BrightnessMessage::SettingChanged(change) => Some(change),
+                    _ => None,
+                })
+                .collect()
         }
 
         /// Waits for control `id` to show `text`: what the sink posts takes
@@ -1000,5 +1050,101 @@ mod tests {
 
         open.sink.hotkey_notice("brightness keys stay with Windows");
         open.assert_shows(ID_HK_ERROR, "brightness keys stay with Windows");
+    }
+
+    /// A resync that a checkbox switches off, which stores 0 for its seconds.
+    struct ResyncOption {
+        check: u16,
+        edit: u16,
+        default: u32,
+        change: fn(u32) -> SettingChange,
+    }
+
+    const RESYNC_OPTIONS: [ResyncOption; 2] = [
+        ResyncOption {
+            check: ID_RESYNC_CHECK,
+            edit: ID_RESYNC_EDIT,
+            default: 60,
+            change: SettingChange::RefreshPeriodicSeconds,
+        },
+        ResyncOption {
+            check: ID_INACT_CHECK,
+            edit: ID_INACT_EDIT,
+            default: 30,
+            change: SettingChange::RefreshInactivitySeconds,
+        },
+    ];
+
+    /// [`snapshot`] with both resync options at `seconds`.
+    fn resync_every(seconds: u32) -> SettingsSnapshot {
+        SettingsSnapshot {
+            refresh_periodic_seconds: seconds,
+            refresh_inactivity_seconds: seconds,
+            ..snapshot()
+        }
+    }
+
+    #[test]
+    fn ticking_a_resync_that_was_off_at_opening_switches_it_on_with_the_default() {
+        let _one = one_real_window();
+        for option in RESYNC_OPTIONS {
+            let open = OpenWindow::showing(&resync_every(0));
+
+            open.click(option.check);
+
+            assert_eq!(open.text_of(option.edit), option.default.to_string());
+            assert_eq!(open.changes(), [(option.change)(option.default)]);
+            assert_off_screen(open.hwnd);
+        }
+    }
+
+    #[test]
+    fn tabbing_through_a_resync_field_that_was_just_switched_on_posts_nothing() {
+        let _one = one_real_window();
+        for option in RESYNC_OPTIONS {
+            let open = OpenWindow::showing(&resync_every(0));
+            open.click(option.check);
+            open.changes();
+
+            open.tab_through(option.edit);
+            assert_eq!(open.changes(), []);
+
+            // The same way out of the field does post an edited value.
+            open.type_into(option.edit, 45);
+            assert_eq!(open.changes(), [(option.change)(45)]);
+        }
+    }
+
+    #[test]
+    fn switching_a_resync_off_and_on_again_restores_the_value_it_had() {
+        let _one = one_real_window();
+        for option in RESYNC_OPTIONS {
+            let open = OpenWindow::showing(&resync_every(45));
+
+            open.click(option.check);
+            assert_eq!(open.changes(), [(option.change)(0)]);
+
+            open.click(option.check);
+            assert_eq!(open.text_of(option.edit), "45");
+            assert_eq!(open.changes(), [(option.change)(45)]);
+        }
+    }
+
+    #[test]
+    fn the_default_typed_into_a_resync_refreshed_while_it_was_off_is_posted() {
+        let _one = one_real_window();
+        for option in RESYNC_OPTIONS {
+            let mut open = OpenWindow::showing(&resync_every(45));
+            open.click(option.check);
+            open.sink.refresh(&resync_every(0));
+            open.assert_shows(option.edit, &option.default.to_string());
+            open.click(option.check);
+            assert_eq!(open.text_of(option.edit), "45");
+            open.changes();
+
+            open.type_into(option.edit, option.default);
+
+            assert_eq!(open.changes(), [(option.change)(option.default)]);
+        }
     }
 }
