@@ -21,7 +21,7 @@ use windows::Win32::UI::Controls::{
 };
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, GetFocus, IsWindowEnabled, SetFocus,
+    EnableWindow, GetFocus, IsWindowEnabled, SetFocus, SetKeyboardState,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BN_CLICKED, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, CBN_SELCHANGE,
@@ -588,12 +588,13 @@ pub(super) struct WindowState {
     last_posted_periodic: Cell<Option<u32>>,
     last_posted_inactivity: Cell<Option<u32>>,
     /// Which fixed message (if any) the hotkey status line (`ID_HK_ERROR`)
-    /// currently shows — set everywhere that line's text is set (here and in
-    /// `capture.rs`), and read by [`handle_language_message`] to redraw the
-    /// line in the new language rather than leave it in the old one. `None`
-    /// covers both an empty line and a message [`HotkeyStatusKey`] cannot
-    /// reproduce (it embeds runtime detail), which a switch clears instead.
-    pub(super) hotkey_status_key: Cell<Option<HotkeyStatusKey>>,
+    /// currently shows — set together with that line's text
+    /// ([`show_hotkey_status`], [`clear_hotkey_status`]), and read by
+    /// [`handle_language_message`] to redraw the line in the new language
+    /// rather than leave it in the old one. `None` covers both an empty line
+    /// and a message [`HotkeyStatusKey`] cannot reproduce (it embeds runtime
+    /// detail), which a switch clears instead.
+    hotkey_status_key: Cell<Option<HotkeyStatusKey>>,
     /// Whether that line's message is an error or a notice, stored next to
     /// its text wherever the text is set and read when the line is painted.
     /// A language switch leaves it alone: the redrawn message is the same
@@ -993,23 +994,39 @@ fn handle_language_message(hwnd: HWND, wparam: WPARAM) {
     }
 }
 
-/// Shows `message` on the hotkey status line, the one control errors and
-/// notices share. `tone` is stored before the text is set, because setting
-/// the text repaints the line and the control-colour handler reads the
-/// stored tone.
-///
-/// `message` arrives as resolved text with no key, so whether a later
-/// language switch can redraw it is recovered here, by matching it against
-/// the current language's fixed messages (`HotkeyStatusKey::matching`). The
-/// controller resolved it from that same table, so a fixed message matches
-/// exactly; anything else (a hotkey-thread error string, the formatted
-/// restore-also-failed message) yields `None`.
+/// Puts `text` on the hotkey status line, the one control errors and notices
+/// share, together with the `key` a language switch redraws it from (`None`
+/// for text no key reproduces). `tone` is stored before the text is set,
+/// because setting the text repaints the line and the control-colour handler
+/// reads the stored tone.
+pub(super) fn show_hotkey_status(
+    state: &WindowState,
+    key: Option<HotkeyStatusKey>,
+    tone: HotkeyStatusTone,
+    text: &str,
+) {
+    state.hotkey_status_key.set(key);
+    state.hotkey_status_tone.set(tone);
+    set_text(state.hwnd, ID_HK_ERROR, text);
+}
+
+/// Empties the hotkey status line and forgets which message it showed.
+pub(super) fn clear_hotkey_status(state: &WindowState) {
+    state.hotkey_status_key.set(None);
+    set_text(state.hwnd, ID_HK_ERROR, "");
+}
+
+/// Shows a status message the controller sent. It arrives as resolved text
+/// with no key, so whether a later language switch can redraw it is
+/// recovered here, by matching it against the current language's fixed
+/// messages (`HotkeyStatusKey::matching`). The controller resolved it from
+/// that same table, so a fixed message matches exactly; anything else (a
+/// hotkey-thread error string, the formatted restore-also-failed message)
+/// yields `None`.
 fn handle_hotkey_message_text(message: &str, tone: HotkeyStatusTone) {
     with_window_state(|state| {
         let key = HotkeyStatusKey::matching(message, strings(state.lang.get()));
-        state.hotkey_status_key.set(key);
-        state.hotkey_status_tone.set(tone);
-        set_text(state.hwnd, ID_HK_ERROR, message);
+        show_hotkey_status(state, key, tone, message);
     });
 }
 
@@ -1390,12 +1407,19 @@ fn handle_autostart_click(hwnd: HWND) {
 
 /// `ID_RESTORE` (`BN_CLICKED`): confirm before applying `RestoreDefaults` —
 /// under instant apply this resets ten settings, both hotkeys included, in
-/// one click with no undo.
+/// one click with no undo. The notice of a key bound on its own goes with
+/// its binding. An error stays: bindings that were the defaults already are
+/// not registered again, so nothing would bring a still-true error back.
 fn handle_restore_click(hwnd: HWND) {
     if !confirm_restore_defaults(hwnd) {
         return;
     }
-    with_window_state(|state| post_change(state, SettingChange::RestoreDefaults));
+    with_window_state(|state| {
+        if state.hotkey_status_key.get() == Some(HotkeyStatusKey::NoticeKeyTaken) {
+            clear_hotkey_status(state);
+        }
+        post_change(state, SettingChange::RestoreDefaults);
+    });
 }
 
 /// Blocking OK/Cancel confirmation with a warning icon, owned by `hwnd` so
@@ -1407,6 +1431,10 @@ fn handle_restore_click(hwnd: HWND) {
 /// an activation change like any other, which "Focus save/restore." in
 /// `docs/architecture.md` covers.
 fn confirm_restore_defaults(hwnd: HWND) -> bool {
+    if !ON_SCREEN {
+        // Nobody could answer a box a test run must not show; it counts as OK.
+        return true;
+    }
     let s = window_strings();
     let message = wide(s.msgbox_restore_defaults_question);
     let title = wide(&format!(
@@ -1930,9 +1958,10 @@ pub(super) fn create_settings_window(
     Ok(hwnd)
 }
 
-/// Whether a settings window may come in front of the user. Not in a test
-/// run: the lifecycle tests in [`super::sink`] run the real window, which must
-/// stay hidden and leave the foreground with whoever is typing.
+/// Whether the settings window, or a message box it owns, may come in front
+/// of the user. Not in a test run: the lifecycle tests in [`super::sink`] run
+/// the real window, which must stay hidden and leave the foreground with
+/// whoever is typing. Nor does that window see the keys they hold.
 const ON_SCREEN: bool = !cfg!(test);
 
 /// Shows the window [`create_settings_window`] built, brings it to the
@@ -1946,6 +1975,10 @@ pub(super) fn present_settings_window(hwnd: HWND) {
         unsafe {
             let _ = EnableWindow(hwnd, false);
         }
+        // Nor may a test depend on the keys someone holds while it runs: a
+        // hotkey capture reads the modifiers from this thread's keyboard
+        // state, which is emptied here and is given no input afterwards.
+        let _ = unsafe { SetKeyboardState(&[0; 256]) };
         return;
     }
     unsafe {

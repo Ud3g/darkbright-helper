@@ -120,6 +120,7 @@ pub(crate) static TRADITIONAL_CHINESE: Strings = Strings {
     capture_reject_no_modifier: "請加上 Ctrl, Alt 或 Win (只有 Shift 不夠)",
     capture_reject_unnameable_key: "無法將此按鍵設為快速鍵",
     capture_reject_duplicate: "已指派給另一個亮度快速鍵",
+    capture_notice_key_taken: "其他應用程式將無法再使用此按鍵",
 
     hotkey_status_unreachable: "無法與快速鍵執行緒通訊",
     hotkey_status_no_response: "快速鍵執行緒沒有回應",

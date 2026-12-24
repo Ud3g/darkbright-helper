@@ -91,6 +91,7 @@ pub(crate) static ENGLISH: Strings = Strings {
     capture_reject_no_modifier: "Add Ctrl, Alt, or Win (Shift alone isn't enough)",
     capture_reject_unnameable_key: "That key can't be used as a hotkey",
     capture_reject_duplicate: "Already assigned to the other brightness hotkey",
+    capture_notice_key_taken: "Other applications no longer receive this key",
 
     hotkey_status_unreachable: "Could not reach the hotkey thread",
     hotkey_status_no_response: "Hotkey thread did not respond",

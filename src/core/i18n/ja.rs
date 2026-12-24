@@ -119,6 +119,7 @@ pub(crate) static JAPANESE: Strings = Strings {
     capture_reject_no_modifier: "Ctrl、Alt、Win のいずれかが必要です (Shift のみは不可)",
     capture_reject_unnameable_key: "このキーはホット キーに使用できません",
     capture_reject_duplicate: "もう一方の明るさのホット キーで使用中です",
+    capture_notice_key_taken: "他のアプリではこのキーを使用できなくなります",
 
     hotkey_status_unreachable: "ホット キー スレッドと通信できませんでした",
     hotkey_status_no_response: "ホット キー スレッドが応答しませんでした",

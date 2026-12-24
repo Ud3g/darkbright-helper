@@ -117,6 +117,7 @@ pub(crate) static ITALIAN: Strings = Strings {
     capture_reject_no_modifier: "Aggiungi Ctrl, Alt o Win (Maiusc da solo non basta)",
     capture_reject_unnameable_key: "Tasto non utilizzabile come scelta rapida",
     capture_reject_duplicate: "Combinazione già assegnata all’altra scelta rapida",
+    capture_notice_key_taken: "Le altre applicazioni non ricevono più questo tasto",
 
     hotkey_status_unreachable: "Thread delle scelte rapide non raggiungibile",
     hotkey_status_no_response: "Il thread delle scelte rapide non ha risposto",

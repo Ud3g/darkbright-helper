@@ -429,21 +429,25 @@ mod tests {
     use std::thread::JoinHandle;
     use std::time::{Duration, Instant};
 
+    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC, GetTextColor};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_B, VK_F5};
     use windows::Win32::UI::WindowsAndMessaging::{
         BM_CLICK, CreateWindowExW, FindWindowExW, GUITHREADINFO, GetDlgItem, GetForegroundWindow,
         GetGUIThreadInfo, GetWindowThreadProcessId, HWND_MESSAGE, IsWindow, IsWindowVisible,
         PM_NOREMOVE, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SendMessageW, WINDOW_EX_STYLE,
-        WINDOW_STYLE, WM_CLOSE, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_NULL, WM_SETFOCUS,
+        WINDOW_STYLE, WM_CLOSE, WM_CTLCOLORSTATIC, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN,
+        WM_NULL, WM_SETFOCUS,
     };
     use windows::core::{PCWSTR, w};
 
-    use crate::core::i18n::LanguageSetting;
+    use crate::core::i18n::{LanguageSetting, strings};
     use crate::core::state::SettingChange;
 
     use super::super::controls::{get_text, set_text};
     use super::super::layout::{
-        ID_HK_ERROR, ID_HK_UP, ID_INACT_CHECK, ID_INACT_EDIT, ID_RESYNC_CHECK, ID_RESYNC_EDIT,
-        ID_STEP_EDIT,
+        ID_HK_DOWN, ID_HK_ERROR, ID_HK_UP, ID_INACT_CHECK, ID_INACT_EDIT, ID_RESTORE,
+        ID_RESYNC_CHECK, ID_RESYNC_EDIT, ID_STEP_EDIT,
     };
     use super::super::window::{INTERRUPT_CREATION, SETTINGS_CLASS_NAME};
 
@@ -764,13 +768,21 @@ mod tests {
     /// good.
     #[track_caller]
     fn send(target: HWND, msg: u32) {
+        send_with(target, msg, WPARAM(0), LPARAM(0));
+    }
+
+    /// [`send`], for a message that carries something.
+    #[track_caller]
+    fn send_with(target: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) {
         let patience = u32::try_from(PATIENCE.as_millis()).unwrap();
+        // SAFETY: a handle in `wparam` or `lparam` is the caller's to keep
+        // valid; the message is handled, or given up on, before this returns.
         let answered = unsafe {
             SendMessageTimeoutW(
                 target,
                 msg,
-                WPARAM(0),
-                LPARAM(0),
+                wparam,
+                lparam,
                 SMTO_ABORTIFHUNG,
                 patience,
                 None,
@@ -960,6 +972,44 @@ mod tests {
             send(edit, WM_KILLFOCUS);
         }
 
+        /// Presses `key` in hotkey field `id`. No modifier comes with it:
+        /// the field reads them from its thread's keyboard state, which a
+        /// test run empties (`present_settings_window`).
+        #[track_caller]
+        fn press(&self, id: u16, key: VIRTUAL_KEY) {
+            let key = WPARAM(usize::from(key.0));
+            send_with(self.control(id), WM_KEYDOWN, key, LPARAM(0));
+        }
+
+        /// Clicks hotkey field `id`, which starts a capture there, and
+        /// presses `key`.
+        #[track_caller]
+        fn capture(&self, id: u16, key: VIRTUAL_KEY) {
+            send(self.control(id), WM_LBUTTONDOWN);
+            self.press(id, key);
+        }
+
+        /// The colour the hotkey status line's text is drawn in, asked of the
+        /// window the way the line asks when it paints.
+        #[track_caller]
+        fn status_colour(&self) -> COLORREF {
+            let line = self.control(ID_HK_ERROR);
+            // SAFETY: the window sets the colour on the device context it is
+            // handed, which lives until `DeleteDC` here.
+            unsafe {
+                let dc = CreateCompatibleDC(None);
+                send_with(
+                    self.hwnd,
+                    WM_CTLCOLORSTATIC,
+                    WPARAM(dc.0.expose_provenance()),
+                    LPARAM(hwnd_to_isize(line)),
+                );
+                let colour = GetTextColor(dc);
+                let _ = DeleteDC(dc);
+                colour
+            }
+        }
+
         #[track_caller]
         fn type_into(&self, id: u16, value: u32) {
             set_text(self.hwnd, id, &value.to_string());
@@ -1050,6 +1100,78 @@ mod tests {
 
         open.sink.hotkey_notice("brightness keys stay with Windows");
         open.assert_shows(ID_HK_ERROR, "brightness keys stay with Windows");
+    }
+
+    #[test]
+    fn a_key_bound_on_its_own_leaves_a_notice_until_the_next_capture() {
+        let _one = one_real_window();
+        let open = OpenWindow::new();
+
+        open.capture(ID_HK_UP, VK_F5);
+
+        assert_eq!(open.text_of(ID_HK_UP), "F5");
+        assert_eq!(
+            open.text_of(ID_HK_ERROR),
+            strings(Lang::default()).capture_notice_key_taken
+        );
+        assert_eq!(open.changes(), [SettingChange::HotkeyUp("F5".to_string())]);
+
+        send(open.control(ID_HK_DOWN), WM_LBUTTONDOWN);
+
+        assert_eq!(open.text_of(ID_HK_ERROR), "");
+        assert_off_screen(open.hwnd);
+    }
+
+    #[test]
+    fn the_notice_of_a_key_bound_on_its_own_is_drawn_as_a_notice_also_after_a_rejection() {
+        let _one = one_real_window();
+        let mut open = OpenWindow::new();
+        open.capture(ID_HK_UP, VK_B);
+        let rejection = open.status_colour();
+
+        // Still capturing: a rejection leaves the field waiting for a key.
+        open.press(ID_HK_UP, VK_F5);
+
+        assert_eq!(
+            open.text_of(ID_HK_ERROR),
+            strings(Lang::default()).capture_notice_key_taken
+        );
+        let notice = open.status_colour();
+        assert_ne!(notice, rejection);
+        open.sink.hotkey_notice("a notice from the controller");
+        open.assert_shows(ID_HK_ERROR, "a notice from the controller");
+        assert_eq!(open.status_colour(), notice);
+    }
+
+    #[test]
+    fn restore_defaults_leaves_an_error_on_the_status_line() {
+        let _one = one_real_window();
+        let mut open = OpenWindow::new();
+        open.sink.hotkey_error("Ctrl+Shift+Up is taken");
+        open.assert_shows(ID_HK_ERROR, "Ctrl+Shift+Up is taken");
+
+        open.click(ID_RESTORE);
+
+        assert_eq!(open.text_of(ID_HK_ERROR), "Ctrl+Shift+Up is taken");
+        assert_eq!(open.changes(), [SettingChange::RestoreDefaults]);
+    }
+
+    #[test]
+    fn restore_defaults_clears_the_notice_of_a_key_bound_on_its_own() {
+        let _one = one_real_window();
+        let open = OpenWindow::new();
+        open.capture(ID_HK_UP, VK_F5);
+        assert_eq!(
+            open.text_of(ID_HK_ERROR),
+            strings(Lang::default()).capture_notice_key_taken
+        );
+        open.changes();
+
+        open.click(ID_RESTORE);
+
+        assert_eq!(open.text_of(ID_HK_ERROR), "");
+        assert_eq!(open.changes(), [SettingChange::RestoreDefaults]);
+        assert_off_screen(open.hwnd);
     }
 
     /// A resync that a checkbox switches off, which stores 0 for its seconds.

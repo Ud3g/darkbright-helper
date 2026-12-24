@@ -1137,7 +1137,7 @@ mod tests {
     /// too. The rebind failure that embeds error details is left out: its
     /// length depends on the English detail it carries, so no budget can
     /// hold it.
-    fn status_line_texts(lang: Lang) -> [&'static str; 7] {
+    fn status_line_texts(lang: Lang) -> [&'static str; 8] {
         let s = strings(lang);
         HotkeyStatusKey::ALL.map(|key| key.text(s))
     }

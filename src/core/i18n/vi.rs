@@ -113,6 +113,7 @@ pub(crate) static VIETNAMESE: Strings = Strings {
     capture_reject_no_modifier: "Thêm Ctrl, Alt hoặc Win (chỉ Shift thì chưa đủ)",
     capture_reject_unnameable_key: "Không dùng được phím này làm phím tắt",
     capture_reject_duplicate: "Đã gán cho phím tắt độ sáng còn lại",
+    capture_notice_key_taken: "Các ứng dụng khác không còn nhận được phím này",
 
     hotkey_status_unreachable: "Không kết nối được với luồng phím tắt",
     hotkey_status_no_response: "Luồng phím tắt không phản hồi",

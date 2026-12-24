@@ -626,10 +626,26 @@ Examples:
 - `Ctrl+Plus` — Ctrl and the `+` key
 - `F13` — a key on its own
 
-The format does not require a modifier. The settings window does, because a registered hotkey
-is taken away from every other program: it only accepts a hotkey with `Ctrl`, `Alt` or `Win`,
-and `Shift` alone does not count. `F13` - `F24` are exempt. Hardly any keyboard has them as
-physical keys, so no other program loses a key it needs.
+The format does not require a modifier. The settings window is stricter, because a registered
+hotkey is taken away from every other program. A hotkey with `Ctrl`, `Alt` or `Win` passes.
+Without one of the three, where `Shift` alone does not count, the key decides:
+
+| Key | Settings window |
+|-----|-----------------|
+| `F13` - `F24` | Accepted. Hardly any keyboard has them as physical keys, so no other program loses a key it needs. |
+| `F1` - `F11`, `Insert`, `Home`, `End`, `PageUp`, `PageDown` | Accepted, with a notice that other programs no longer receive the key. Many keyboards print brightness symbols on the F keys, so they are a fair choice, but other programs do use these keys. |
+| Letters, digits, `Plus`, `Minus`, `Space`, `Enter`, `Tab`, `Backspace`, `Delete`, the arrows, `F12` | Rejected. They are needed for typing, editing and moving around, and Windows reserves `F12` for debuggers. |
+
+The notice appears on the hotkey status line, in the hint grey, once the key is accepted. It is
+a notice and not a confirmation dialog because the binding is as easily undone as it was set,
+and because a message box would take the focus from the capture field, which cancels the
+capture. A refused registration replaces the notice with the error. A successful one leaves it
+standing, with one exception: while brightness-key interception is switched on but unavailable,
+every successful registration reports that in a notice of its own, which takes the line. The
+next capture clears the line. "Restore defaults" removes the notice too, since it would
+describe a binding that is gone, but leaves an error where it is: bindings that were the
+defaults already are not registered again, so nothing would bring a still-true error back. A
+hotkey written into `config.json` by hand gets no notice.
 
 **Merge Strategy: Per-Field Defaults**
 
@@ -2668,11 +2684,12 @@ release history, not in a table here.
 
 #### Settings Window Test
 
-The controller's own logic (every `SettingChanged` variant, debounced save timing, rebind success/failure/revert, the capture-suspension reconciliation rules, restore-defaults, the merge-on-external-change save path) is covered by controller unit tests against fake seams, the footer links' click, keyboard and focus behaviour by tests in `settings/window.rs` that drive a real `SysLink` in a window that is never shown, its keys routed through `IsDialogMessageW`, and how the settings thread opens, publishes, refreshes and closes its window by tests in `settings/sink.rs` that run the real window, never shown either: a second `open` leaves one window, a `refresh`, a hotkey error and a notice arrive in its controls, and the two resync checkboxes show and post the right seconds when they are switched off and on. What remains — real window behaviour, real theming, real hardware timing — is manual, carried over from the settings-window design spec's Testing section:
+The controller's own logic (every `SettingChanged` variant, debounced save timing, rebind success/failure/revert, the capture-suspension reconciliation rules, restore-defaults, the merge-on-external-change save path) is covered by controller unit tests against fake seams, the footer links' click, keyboard and focus behaviour by tests in `settings/window.rs` that drive a real `SysLink` in a window that is never shown, its keys routed through `IsDialogMessageW`, and how the settings thread opens, publishes, refreshes and closes its window by tests in `settings/sink.rs` that run the real window, never shown either: a second `open` leaves one window, a `refresh`, a hotkey error and a notice arrive in its controls, the two resync checkboxes show and post the right seconds when they are switched off and on, and a key bound on its own leaves its notice on the status line, in a notice's colour, until the next capture or "Restore defaults", which leaves an error alone. What remains — real window behaviour, real theming, real hardware timing — is manual, carried over from the settings-window design spec's Testing section:
 
 - Live light/dark switch with the dialog open
 - Dragging across monitors with different DPI
 - Hotkey capture, including a conflicting global hotkey, and `F13` on its own (simulate the key press if the keyboard has no such key)
+- `F5` on its own in a hotkey field: it is accepted, and the status line says in grey that other programs no longer receive the key. Press F5 in a program that uses it (a browser reloads the page): the brightness changes and the program does nothing. Click the same hotkey field: the notice is gone. Press `F5` again, then click Restore defaults and answer OK: the notice goes with the binding. An error on that line (bind a combination another program owns) stays through Restore defaults
 - Rebinding repeatedly within a minute (the crash-loop gate must stay untouched)
 - Rebinding one action while the other keeps its combination
 - Rebind → kill the hotkey thread → verify the *new* binding survives the respawn
@@ -2703,13 +2720,13 @@ The tests in `settings/sink.rs` run the real settings window on a thread of its 
 - Restore Defaults with a fixed English choice on a German OS: the window relabels to German after the values reset.
 - Start a second instance: the "already running" box is in the OS language regardless of the config's choice.
 - Hand-edit `"language": "th"`, restart: the log shows the `Unparseable` repair, the UI follows the OS.
-- Cycle Settings → Language through every language. For each: no label shows a hollow box for a missing glyph, and no diacritic is clipped at the top of its control (Vietnamese has the tallest stacks); click a hotkey field, press Shift+F5, and read the rejection on the status line in full; press Esc; open the tray menu; click Restore defaults and answer Cancel. Where the OSD error row can be provoked (a monitor that refuses DDC/CI), check it too in each language for clipped diacritics (Vietnamese) and complete Cyrillic and Greek text (Russian, Ukrainian, Greek). Note any text that ends in an ellipsis or is cut.
+- Cycle Settings → Language through every language. For each: no label shows a hollow box for a missing glyph, and no diacritic is clipped at the top of its control (Vietnamese has the tallest stacks); click a hotkey field, press Shift+A, and read the rejection on the status line in full; press Esc; open the tray menu; click Restore defaults and answer Cancel. Where the OSD error row can be provoked (a monitor that refuses DDC/CI), check it too in each language for clipped diacritics (Vietnamese) and complete Cyrillic and Greek text (Russian, Ukrainian, Greek). Note any text that ends in an ellipsis or is cut.
 - Japanese, Simplified Chinese, Traditional Chinese and Korean are drawn in a face of their own (Yu Gothic UI, Microsoft YaHei UI, Microsoft JhengHei UI, Malgun Gothic; see "The face of translated text"). Switch the open window between each of them and English, and between Simplified Chinese and Japanese: the font changes together with the text in every control, and the window re-measures without moving. Check each of them in the light and the dark theme at 100 % and every further scale the display offers, Simplified Chinese at 100 % most closely (its line is the tallest there): no hollow box, no line clipped at the top or bottom, every line in one font, neither hint starting a line with a closing punctuation mark (such as `、` `。` `，` `)`), no Korean hint line ending inside a word (they break at spaces only), and the version line shown in full through its `(dev)` suffix after each switch (a control widened by the new face once kept its old pixels there).
 - Open the Language picker in each of the five faces (Segoe UI and the four above): all names render as real characters and none is cut. A name with characters the running face lacks (for example the Vietnamese diacritics in every CJK face, all Cyrillic in Microsoft JhengHei UI, Hangul outside Malgun Gothic) is completed by Windows' font linking in a second font; that mix is known (#110), a hollow box is not.
 - In Traditional Chinese the underline of the two links (開啟設定檔 · 開啟記錄資料夾) runs through the bottom strokes of characters such as 檔, 錄 and 夾 rather than below them. The link control puts it where Microsoft JhengHei UI's metrics say; that is accepted (#112), not a finding.
 - The tray menu, the tooltip, the title bar and message boxes are drawn by Windows in the system's font, not in the language's face. On a Windows whose display language is the chosen one they look like the rest of Windows. With a fixed choice that differs from the OS language (Korean on a German Windows, say) their CJK text comes from the system's font-link chain and may differ in weight from the settings window; that is expected, not a bug. Check that they are translated and that the tray rows show the language's key names.
-- For these four languages, most of the checks above are run as an agent-driven screenshot pass against a development build under an isolated config (#100 for Japanese, #104 for Korean and both Chinese variants): the settings window per language, theme and scale; the picker; the font on a live switch; a Shift+F5 rejection on the status line; a long binding such as `Ctrl+Alt+Shift+Backspace` in a capture field; the tray menu. Left to a human eye: the OSD error row and a degraded tooltip, which need a monitor that refuses DDC/CI or a failing subsystem; the surfaces Windows draws on a Windows whose display language is one of the four; and whether the text reads naturally to a native speaker.
-- Click a hotkey field, press Shift+F5 to show its rejection, then switch Settings → Language before it clears: the rejection reappears in the new language — never left showing the language it was first shown in.
+- For these four languages, most of the checks above are run as an agent-driven screenshot pass against a development build under an isolated config (#100 for Japanese, #104 for Korean and both Chinese variants): the settings window per language, theme and scale; the picker; the font on a live switch; a Shift+A rejection on the status line; a long binding such as `Ctrl+Alt+Shift+Backspace` in a capture field; the tray menu. Left to a human eye: the OSD error row and a degraded tooltip, which need a monitor that refuses DDC/CI or a failing subsystem; the surfaces Windows draws on a Windows whose display language is one of the four; and whether the text reads naturally to a native speaker.
+- Click a hotkey field, press Shift+A to show its rejection, then switch Settings → Language before it clears: the rejection reappears in the new language — never left showing the language it was first shown in. Then click the hotkey field again, press F5 for the notice of a key bound on its own, and switch once more: the notice follows too, and stays grey.
 - Note any German label that still truncates: with the measured layout described in §14 in place, truncation here points at a bug in the planner or in one of `CONTROLS`' authored floors, not at a width that needs enlarging by hand.
 
 #### Measured Layout at High DPI (German) Test

@@ -116,6 +116,7 @@ pub(crate) static CZECH: Strings = Strings {
     capture_reject_no_modifier: "Přidejte Ctrl, Alt nebo Win (Shift sám nestačí)",
     capture_reject_unnameable_key: "Tuto klávesu nejde použít v\u{a0}klávesové zkratce",
     capture_reject_duplicate: "Tuto kombinaci už používá druhá zkratka jasu",
+    capture_notice_key_taken: "Ostatní aplikace už tuto klávesu nedostanou",
 
     hotkey_status_unreachable: "Nejde se spojit s\u{a0}vláknem klávesových zkratek",
     hotkey_status_no_response: "Vlákno klávesových zkratek neodpovědělo",

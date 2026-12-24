@@ -9,6 +9,9 @@ history lives in the git log.
 
 - F13–F24 can be used as hotkeys. The settings window accepts them without
   Ctrl, Alt or Win too, which suits programmable keyboards.
+- The settings window also accepts F1–F11, Insert, Home, End, Page Up and Page
+  Down as a hotkey without Ctrl, Alt or Win. A notice then says that other
+  programs no longer receive the key.
 
 ### Fixed
 

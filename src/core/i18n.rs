@@ -516,9 +516,10 @@ pub struct Strings {
 
     // --- Hotkey capture field ---
     //
-    // The prompt and the three rejections a capture control shows in place of
-    // a binding. The binding it produces is always the canonical English wire
-    // format, so none of this reaches `config.json`.
+    // The prompt a capture control shows in place of a binding, and the three
+    // rejections and the notice it puts on the status line. The binding it
+    // produces is always the canonical English wire format, so none of this
+    // reaches `config.json`.
     /// Placeholder shown while a capture field waits for the first key.
     pub capture_prompt: &'static str,
     /// Rejection: the combination has no Ctrl, Alt or Win modifier.
@@ -527,6 +528,9 @@ pub struct Strings {
     pub capture_reject_unnameable_key: &'static str,
     /// Rejection: the combination is already bound to the other hotkey.
     pub capture_reject_duplicate: &'static str,
+    /// Notice: the accepted binding has no Ctrl, Alt or Win, so other
+    /// programs no longer receive its key.
+    pub capture_notice_key_taken: &'static str,
 
     // --- Hotkey status line ---
     //
@@ -708,13 +712,15 @@ pub(crate) enum HotkeyStatusKey {
     RejectUnnameableKey,
     /// [`Strings::capture_reject_duplicate`].
     RejectDuplicate,
+    /// [`Strings::capture_notice_key_taken`].
+    NoticeKeyTaken,
 }
 
 impl HotkeyStatusKey {
     /// Every variant, for [`Self::matching`]'s reverse lookup, the settings
     /// layout gate's fixed-message list (`settings::plan`), and the test that
     /// keeps both in step with the enum.
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Unreachable,
         Self::NoResponse,
         Self::UnknownError,
@@ -722,6 +728,7 @@ impl HotkeyStatusKey {
         Self::RejectNoModifier,
         Self::RejectUnnameableKey,
         Self::RejectDuplicate,
+        Self::NoticeKeyTaken,
     ];
 
     /// The fixed text for this status in `s`'s language.
@@ -735,6 +742,7 @@ impl HotkeyStatusKey {
             Self::RejectNoModifier => s.capture_reject_no_modifier,
             Self::RejectUnnameableKey => s.capture_reject_unnameable_key,
             Self::RejectDuplicate => s.capture_reject_duplicate,
+            Self::NoticeKeyTaken => s.capture_notice_key_taken,
         }
     }
 
@@ -815,9 +823,10 @@ pub(crate) fn every_field(s: &Strings) -> impl IntoIterator<Item = (&'static str
         label_log_level, log_level_error, log_level_warn, log_level_info, log_level_debug,
         log_level_trace, hint_logging, footer_links, button_restore_defaults, button_close,
         window_title, capture_prompt, capture_reject_no_modifier, capture_reject_unnameable_key,
-        capture_reject_duplicate, hotkey_status_unreachable, hotkey_status_no_response,
-        hotkey_status_unknown_error, hotkey_status_restore_also_failed_fmt,
-        hotkey_notice_interception_unavailable, msgbox_already_running,
+        capture_reject_duplicate, capture_notice_key_taken, hotkey_status_unreachable,
+        hotkey_status_no_response, hotkey_status_unknown_error,
+        hotkey_status_restore_also_failed_fmt, hotkey_notice_interception_unavailable,
+        msgbox_already_running,
         msgbox_title_startup_error, msgbox_title_hotkey_error, msgbox_title_autostart,
         msgbox_title_restore_defaults, msgbox_startup_failed_lead, msgbox_thread_spawn_advice,
         msgbox_hotkey_failed_lead, msgbox_hotkey_advice_fmt, msgbox_autostart_failed_fmt,
@@ -870,6 +879,7 @@ pub(crate) fn every_field(s: &Strings) -> impl IntoIterator<Item = (&'static str
         ("capture_reject_no_modifier", capture_reject_no_modifier),
         ("capture_reject_unnameable_key", capture_reject_unnameable_key),
         ("capture_reject_duplicate", capture_reject_duplicate),
+        ("capture_notice_key_taken", capture_notice_key_taken),
         ("hotkey_status_unreachable", hotkey_status_unreachable),
         ("hotkey_status_no_response", hotkey_status_no_response),
         ("hotkey_status_unknown_error", hotkey_status_unknown_error),

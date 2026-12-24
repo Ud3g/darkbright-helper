@@ -115,6 +115,7 @@ pub(crate) static POLISH: Strings = Strings {
     capture_reject_no_modifier: "Dodaj Ctrl, Alt lub Win (sam Shift nie wystarczy)",
     capture_reject_unnameable_key: "Tego klawisza nie można użyć jako skrótu",
     capture_reject_duplicate: "Ta kombinacja jest już przypisana do drugiego skrótu",
+    capture_notice_key_taken: "Inne aplikacje nie reagują już na ten klawisz",
 
     hotkey_status_unreachable: "Nie można połączyć się z wątkiem klawiszy skrótów",
     hotkey_status_no_response: "Wątek klawiszy skrótów nie odpowiedział",

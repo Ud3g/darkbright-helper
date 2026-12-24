@@ -119,6 +119,7 @@ pub(crate) static DUTCH: Strings = Strings {
     capture_reject_no_modifier: "Voeg Ctrl, Alt of Win toe (Shift alleen volstaat niet)",
     capture_reject_unnameable_key: "Deze toets kan niet als sneltoets worden gebruikt",
     capture_reject_duplicate: "Al toegewezen aan de andere sneltoets",
+    capture_notice_key_taken: "Andere toepassingen ontvangen deze toets niet meer",
 
     hotkey_status_unreachable: "De thread voor sneltoetsen is niet bereikbaar",
     hotkey_status_no_response: "De thread voor sneltoetsen heeft niet gereageerd",

@@ -118,6 +118,7 @@ pub(crate) static SIMPLIFIED_CHINESE: Strings = Strings {
     capture_reject_no_modifier: "请添加 Ctrl、Alt 或 Win (仅 Shift 不够)",
     capture_reject_unnameable_key: "此键不能用作热键",
     capture_reject_duplicate: "已分配给另一个亮度热键",
+    capture_notice_key_taken: "其他应用程序将无法再使用此键",
 
     hotkey_status_unreachable: "无法连接到热键线程",
     hotkey_status_no_response: "热键线程未响应",
