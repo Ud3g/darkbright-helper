@@ -143,11 +143,13 @@ fn test_parse_arrow_keys() {
 
 #[test]
 fn test_parse_function_keys() {
-    for i in 1..=12 {
+    for i in 1..=24 {
         let key_str = format!("F{i}");
         let hotkey = parse_hotkey(&key_str).unwrap_or_else(|_| panic!("Should parse {key_str}"));
         // F1 = 0x70, F2 = 0x71, etc.
         assert_eq!(hotkey.vk_code, VIRTUAL_KEY(0x6F + i));
+        assert_eq!(hotkey.to_string(), key_str);
+        assert_eq!(parse_hotkey(&key_str.to_lowercase()).unwrap(), hotkey);
     }
 }
 

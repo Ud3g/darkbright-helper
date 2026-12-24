@@ -15,7 +15,8 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
     VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F2, VK_F3, VK_F4, VK_F5,
-    VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_F11, VK_F12, VK_HOME, VK_INSERT, VK_LEFT, VK_NEXT,
+    VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_F11, VK_F12, VK_F13, VK_F14, VK_F15, VK_F16, VK_F17,
+    VK_F18, VK_F19, VK_F20, VK_F21, VK_F22, VK_F23, VK_F24, VK_HOME, VK_INSERT, VK_LEFT, VK_NEXT,
     VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
 };
 
@@ -1114,6 +1115,18 @@ static KEY_MAP: LazyLock<HashMap<&'static str, VIRTUAL_KEY>> = LazyLock::new(|| 
     m.insert("f10", VK_F10);
     m.insert("f11", VK_F11);
     m.insert("f12", VK_F12);
+    m.insert("f13", VK_F13);
+    m.insert("f14", VK_F14);
+    m.insert("f15", VK_F15);
+    m.insert("f16", VK_F16);
+    m.insert("f17", VK_F17);
+    m.insert("f18", VK_F18);
+    m.insert("f19", VK_F19);
+    m.insert("f20", VK_F20);
+    m.insert("f21", VK_F21);
+    m.insert("f22", VK_F22);
+    m.insert("f23", VK_F23);
+    m.insert("f24", VK_F24);
 
     // Navigation keys
     m.insert("pageup", VK_PRIOR);
@@ -1179,6 +1192,18 @@ static VK_TO_NAME: LazyLock<Vec<(String, VIRTUAL_KEY)>> = LazyLock::new(|| {
         ("F10".to_string(), VK_F10),
         ("F11".to_string(), VK_F11),
         ("F12".to_string(), VK_F12),
+        ("F13".to_string(), VK_F13),
+        ("F14".to_string(), VK_F14),
+        ("F15".to_string(), VK_F15),
+        ("F16".to_string(), VK_F16),
+        ("F17".to_string(), VK_F17),
+        ("F18".to_string(), VK_F18),
+        ("F19".to_string(), VK_F19),
+        ("F20".to_string(), VK_F20),
+        ("F21".to_string(), VK_F21),
+        ("F22".to_string(), VK_F22),
+        ("F23".to_string(), VK_F23),
+        ("F24".to_string(), VK_F24),
         ("PageUp".to_string(), VK_PRIOR),
         ("PageDown".to_string(), VK_NEXT),
         ("Home".to_string(), VK_HOME),
@@ -1226,7 +1251,7 @@ static VK_TO_NAME: LazyLock<Vec<(String, VIRTUAL_KEY)>> = LazyLock::new(|| {
 ///
 /// ## Keys
 /// - Arrow keys: `Up`, `Down`, `Left`, `Right`
-/// - Function keys: `F1` - `F12`
+/// - Function keys: `F1` - `F24`
 /// - Navigation: `PageUp`, `PageDown`, `Home`, `End`, `Insert`, `Delete` or `Del`
 /// - Common: `Space`, `Tab`, `Enter` or `Return`, `Escape` or `Esc`, `Backspace`
 /// - Symbols: `Plus` (for `+`), `Minus` (for `-`)

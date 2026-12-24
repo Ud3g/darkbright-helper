@@ -615,7 +615,7 @@ Hotkeys are specified as `+`-delimited strings, parsed case-insensitively.
 |-----------|----------|
 | **Modifiers** | `Ctrl`, `Alt`, `Shift`, `Win` |
 | **Arrows** | `Up`, `Down`, `Left`, `Right` |
-| **Function keys** | `F1` - `F12` |
+| **Function keys** | `F1` - `F24` |
 | **Navigation** | `PageUp`, `PageDown`, `Home`, `End`, `Insert`, `Delete` |
 | **Common** | `Space`, `Tab`, `Enter`, `Escape`, `Backspace` |
 | **Symbols** | `Plus` (for `+`), `Minus` (for `-`) |
@@ -624,6 +624,12 @@ Examples:
 - `Ctrl+Shift+Up` — primary brightness up
 - `alt+f1` — case doesn't matter
 - `Ctrl+Plus` — Ctrl and the `+` key
+- `F13` — a key on its own
+
+The format does not require a modifier. The settings window does, because a registered hotkey
+is taken away from every other program: it only accepts a hotkey with `Ctrl`, `Alt` or `Win`,
+and `Shift` alone does not count. `F13` - `F24` are exempt. Hardly any keyboard has them as
+physical keys, so no other program loses a key it needs.
 
 **Merge Strategy: Per-Field Defaults**
 
@@ -2641,7 +2647,7 @@ The controller's own logic (every `SettingChanged` variant, debounced save timin
 
 - Live light/dark switch with the dialog open
 - Dragging across monitors with different DPI
-- Hotkey capture, including a conflicting global hotkey
+- Hotkey capture, including a conflicting global hotkey, and `F13` on its own (simulate the key press if the keyboard has no such key)
 - Rebinding repeatedly within a minute (the crash-loop gate must stay untouched)
 - Rebinding one action while the other keeps its combination
 - Rebind → kill the hotkey thread → verify the *new* binding survives the respawn

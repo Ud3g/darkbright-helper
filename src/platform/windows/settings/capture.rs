@@ -14,8 +14,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, SetFocus,
-    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU,
-    VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
+    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_F13, VK_F24, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
+    VK_MENU, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DLGC_BUTTON, DLGC_WANTALLKEYS, DLGC_WANTMESSAGE, DefWindowProcW, GWLP_USERDATA, GetClientRect,
@@ -178,6 +178,13 @@ fn has_required_modifier(modifiers: HOT_KEY_MODIFIERS) -> bool {
     modifiers.contains(MOD_CONTROL) || modifiers.contains(MOD_ALT) || modifiers.contains(MOD_WIN)
 }
 
+/// F13–F24 are exempt from [`has_required_modifier`]: hardly any keyboard
+/// has them as physical keys, so no other program loses a key it needs.
+#[must_use]
+fn is_extended_function_key(vk: VIRTUAL_KEY) -> bool {
+    (VK_F13.0..=VK_F24.0).contains(&vk.0)
+}
+
 /// Four independent held/not-held modifier flags — a named struct rather
 /// than four positional `bool` parameters (which clippy's
 /// `fn_params_excessive_bools` flags past three, precisely because four
@@ -333,7 +340,7 @@ fn evaluate_candidate(
     vk: VIRTUAL_KEY,
     other_binding: &str,
 ) -> CaptureOutcome {
-    if !has_required_modifier(modifiers) {
+    if !has_required_modifier(modifiers) && !is_extended_function_key(vk) {
         return CaptureOutcome::Rejected(HotkeyStatusKey::RejectNoModifier);
     }
     let Some(candidate) = hotkey_string(modifiers, vk) else {
@@ -791,7 +798,7 @@ pub(super) unsafe extern "system" fn capture_wnd_proc(
 mod tests {
     use super::*;
     use crate::core::i18n::ENGLISH;
-    use windows::Win32::UI::Input::KeyboardAndMouse::VK_UP;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_F12, VK_UP};
 
     // ── Hotkey Capture Control (pure logic) ─────────────────────────────
     // Win32-free: no window, no live keyboard. `evaluate_candidate` calls
@@ -943,6 +950,42 @@ mod tests {
         assert_eq!(
             outcome,
             CaptureOutcome::Rejected(HotkeyStatusKey::RejectNoModifier)
+        );
+    }
+
+    #[test]
+    fn evaluate_candidate_accepts_f13_to_f24_with_or_without_a_modifier() {
+        for (vk, name) in [(VK_F13, "F13"), (VK_F24, "F24")] {
+            for (modifiers, prefix) in [
+                (HOT_KEY_MODIFIERS(0), ""),
+                (MOD_SHIFT, "Shift+"),
+                (MOD_CONTROL, "Ctrl+"),
+            ] {
+                assert_eq!(
+                    evaluate_candidate(modifiers, vk, "Ctrl+Shift+Up"),
+                    CaptureOutcome::Accept(format!("{prefix}{name}"))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn evaluate_candidate_still_requires_a_modifier_for_f12_and_letters() {
+        for vk in [VK_F12, VIRTUAL_KEY(0x42)] {
+            for modifiers in [HOT_KEY_MODIFIERS(0), MOD_SHIFT] {
+                assert_eq!(
+                    evaluate_candidate(modifiers, vk, "Ctrl+Shift+Up"),
+                    CaptureOutcome::Rejected(HotkeyStatusKey::RejectNoModifier)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn evaluate_candidate_rejects_a_bare_f13_the_other_field_already_has() {
+        assert_eq!(
+            evaluate_candidate(HOT_KEY_MODIFIERS(0), VK_F13, "f13"),
+            CaptureOutcome::Rejected(HotkeyStatusKey::RejectDuplicate)
         );
     }
 
