@@ -1654,6 +1654,11 @@ fn restore_defaults_resets_all_fields_and_schedules_a_save() {
         1,
         "the dialog is told to redisplay every value"
     );
+    assert_eq!(
+        c.osd.appearance_calls,
+        [(DEFAULT_OSD_OPACITY, DEFAULT_OSD_TIMEOUT_MS)],
+        "the running OSD takes the reset opacity and timeout"
+    );
 }
 
 #[test]

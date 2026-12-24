@@ -22,6 +22,8 @@ history lives in the git log.
 - "Resync brightness every" and "Resync after inactivity" can be switched on
   again in the settings window after they were saved as off. Before, ticking
   the box saved 0, which left the resync off.
+- "Restore defaults" now resets the opacity and display time of the running OSD
+  too. Before, the OSD kept the old values until the app was restarted.
 - An internal error in the settings window now closes only that window.
   Hotkeys, OSD and dimming keep working, and Settings can be opened again
   from the tray. Before, such an error ended the whole app.

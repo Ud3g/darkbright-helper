@@ -745,7 +745,9 @@ In `core/config.rs`:
 In the controller and the settings window, if the field is user-editable:
 
 5. A `SettingChange` variant and its arm in `Controller::handle_setting_changed`, applying
-   the change live where that is possible and marking the dirty flag.
+   the change live where that is possible and marking the dirty flag. A change pushed to a
+   running component there (the OSD, the hotkey thread) needs the same push in
+   `Controller::handle_restore_defaults`.
 6. A `ControlSpec` row in `settings/layout.rs`'s `CONTROLS` table — creation order is also
    tab order.
 7. For a numeric field, a `RangeSpec` in the same file's `RANGE_SPECS`. This is the third
