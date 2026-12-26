@@ -427,16 +427,10 @@ pub enum SettingChange {
     RestoreDefaults,
 }
 
-/// Which in-place hotkey-thread operation an ack refers to.
+/// Identifies one posted hotkey-thread operation, so that its ack can be
+/// matched to it and not to another operation still awaiting its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HotkeyOp {
-    /// Re-registering the brightness hotkeys with new bindings.
-    Rebind,
-    /// Suspending hotkey delivery (e.g. while the capture field has focus).
-    Suspend,
-    /// Resuming hotkey delivery after a suspend.
-    Resume,
-}
+pub struct HotkeyOpId(pub(crate) u64);
 
 /// Current config values handed to the settings window on open/refresh.
 #[derive(Debug, Clone, PartialEq)]
@@ -820,8 +814,8 @@ pub enum BrightnessMessage {
     SettingChanged(SettingChange),
     /// Ack from the hotkey thread for a posted in-place operation.
     HotkeyRebindResult {
-        /// Which operation this ack refers to.
-        op: HotkeyOp,
+        /// The operation this ack answers.
+        id: HotkeyOpId,
         /// Whether the operation succeeded.
         success: bool,
         /// Hook install failed; plain registrations of the dedicated

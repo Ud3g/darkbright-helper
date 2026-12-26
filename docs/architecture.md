@@ -423,7 +423,7 @@ enum BrightnessMessage {
 
     // Settings window
     SettingChanged(SettingChange),                             // Settings thread → main
-    HotkeyRebindResult { op, success, fallback_active, error }, // Hotkey thread → main (ack)
+    HotkeyRebindResult { id, success, fallback_active, error }, // Hotkey thread → main (ack)
     SettingsClosed,                                            // Flush pending save, end capture
     HotkeyCaptureStarted,                                      // Suspend interception while capturing
     HotkeyCaptureEnded,                                        // Capture ended with no new binding
@@ -640,9 +640,8 @@ The notice appears on the hotkey status line, in the hint grey, once the key is 
 a notice and not a confirmation dialog because the binding is as easily undone as it was set,
 and because a message box would take the focus from the capture field, which cancels the
 capture. A refused registration replaces the notice with the error. A successful one leaves it
-standing, with one exception: while brightness-key interception is switched on but unavailable,
-every successful registration reports that in a notice of its own, which takes the line. The
-next capture clears the line. "Restore defaults" removes the notice too, since it would
+standing: the notice that brightness keys cannot be intercepted goes out only for the rebind
+that switched interception on, never for a key change. The next capture clears the line. "Restore defaults" removes the notice too, since it would
 describe a binding that is gone, but leaves an error where it is: bindings that were the
 defaults already are not registered again, so nothing would bring a still-true error back. A
 hotkey written into `config.json` by hand gets no notice.
@@ -1906,7 +1905,7 @@ exists focuses it instead of spawning a duplicate.
 | Seam | Responsibility | Windows implementation |
 |---|---|---|
 | `SettingsSink` | open/focus the window with a config snapshot, refresh displayed values (restore defaults, reverts), show inline hotkey errors/notices, re-assert `HWND_TOPMOST`, relabel the window in a new language | `settings::SettingsSinkImpl` |
-| `HotkeyPort` | `rebind`/`suspend`/`resume` — posts an in-place operation to the live hotkey thread; results arrive async as `BrightnessMessage::HotkeyRebindResult` | posts to the hotkey thread |
+| `HotkeyPort` | `rebind`/`suspend`/`resume` — posts an in-place operation to the live hotkey thread and returns its id; the result arrives async as a `BrightnessMessage::HotkeyRebindResult` carrying that id | posts to the hotkey thread |
 | `ConfigStore` | `save(&Config, &SettingsDirty, force) -> SaveResult` | `config_store::WindowsConfigStore` |
 
 `TrayOpenSettings` is handled in the controller, not intercepted in
@@ -1965,7 +1964,7 @@ is not a stat failure in that sense and keeps the direct write.
 pressing it delivers `WM_HOTKEY` to the hotkey thread instead of a keystroke
 to the focused control — so typing the default `Ctrl+Shift+Up` into the
 capture field would adjust brightness instead of being captured. Entering
-capture mode posts `HotkeyOp::Suspend` to the hotkey thread; every exit path
+capture mode posts a suspend to the hotkey thread; every exit path
 (capture completes, Esc, focus loss, window destroyed) posts `Resume` or a
 `Rebind`. Window destruction is the safety net under all of them: the
 controller ends capture on `SettingsClosed` unconditionally, so even a missed
@@ -1990,6 +1989,47 @@ confirm the respawn-then-re-suspend race above end to end, is not something
 that can be staged safely against a live thread — `RespawnGate` itself is
 unit-tested instead.
 
+**Acks are matched to their operation.** Every posted `Rebind`, `Suspend` and
+`Resume` has an id (`HotkeyOpId`, the command queue's sequence number). The
+hotkey thread returns it in `HotkeyRebindResult`, and the controller keeps every
+operation whose ack is still due, each with its own `REBIND_TIMEOUT`. Matching
+by kind against a single pending slot, the earlier design, went wrong whenever an
+ack was handled after a newer post. That takes no fast user: the main thread
+works off queued dialog messages back to back, faster than the hotkey thread's
+round trip, for example after `ShellExecuteW` held it up for a footer link. A
+refusal then met a different operation in the slot and was dropped or credited
+to it, the refused combination stayed in the config and was saved, and a
+combination Windows refuses is fatal at the next start ("Hotkeys: Targeting and
+Hybrid Registration").
+
+The controller also keeps the **confirmed bindings**: what the thread last
+reported as registered, beginning with the startup registration. A successful
+rebind's values become the confirmed ones. A failed rebind (refused, no ack by
+its deadline, or not postable) takes its values out of the config, which then
+holds what the newest rebind still in flight asked for, or else the confirmed
+bindings. Every refusal reaches the dialog, also while a newer change is in
+flight. An ack that no operation waits for is ignored. For one that arrives
+after its deadline this is a decision, not an oversight: the revert is already
+on screen, so a late success adopted as truth would contradict it and a late
+failure would report the same operation twice. A stall longer than the deadline
+can therefore still leave config and thread apart, with "did not respond"
+shown; the next rebind re-posts both bindings and settles it. Quitting is the
+other gap: it flushes the config at once, so a rebind still in flight at that
+moment is saved unconfirmed.
+
+A respawn settles everything at once. The replacement thread registers the
+controller's current bindings, so those become the confirmed ones; the waiting
+operations end without an error, because their acks will not come and a timeout
+would take the very bindings out of the config that the replacement holds; and
+the new thread empties the command queue before it publishes its id, so a
+command its predecessor never ran cannot put older bindings back on a later
+wake.
+
+The "interception unavailable" notice goes out only for the rebind that switched
+interception on. The thread reports the missing hook with every successful
+rebind and resume; passed on each time, it replaced whatever the status line
+showed after every capture, such as the notice for a key bound on its own.
+
 **Two degraded hotkey states, now genuinely distinct.** `HealthWarnings`
 carries both `hotkeys_lost` (§12's permanent supervision give-up, ends only
 at restart) and the new `hotkeys_degraded` — set by a failed rebind, a failed
@@ -1999,9 +2039,9 @@ still-open dialog, so it must never route through `set_hotkeys_lost()`: doing
 so would mean a recoverable dialog-level hiccup permanently disables hotkeys
 in the tray's eyes. Rebind itself stays optimistic with revert, mirroring the
 brightness pipeline's `apply_set_result`/`force_revert`: the controller
-applies a new binding to its config immediately and reverts it (notifying
-`SettingsSink`, which restores the previous binding in the capture field) if
-the ack reports failure or never arrives.
+applies a new binding to its config immediately and takes it back (notifying
+`SettingsSink`, which shows the binding the config fell back to in the capture
+field) if the ack reports failure or never arrives.
 
 **Sticky topmost, above the overlay.** The dimming overlay and the OSD are
 both `WS_EX_TOPMOST`, and re-assert `HWND_TOPMOST` on every update — that
