@@ -18,7 +18,7 @@ use crate::core::reconcile::{
 };
 use crate::core::report::{HardwareReport, ReportMonitor};
 use crate::core::state::{
-    BrightnessMessage, DdcCommand, DdcHealth, HealthWarnings, HotkeyOp, MonitorId, MonitorState,
+    BrightnessMessage, DdcCommand, DdcHealth, HealthWarnings, HotkeyOpId, MonitorId, MonitorState,
     SetOutcome, SettingChange, SettingsSnapshot, TrayMenuData, TrayMonitorInfo,
     UNREAD_BRIGHTNESS_SEED, generate_display_names,
 };
@@ -152,6 +152,7 @@ pub trait SettingsSink {
 }
 
 /// Seam for the hotkey thread's in-place operations (rebind/suspend/resume).
+/// Each post returns the id its ack will carry.
 pub trait HotkeyPort {
     /// Posts a rebind with new bindings and intercept setting.
     ///
@@ -159,7 +160,7 @@ pub trait HotkeyPort {
     ///
     /// Errors mean the post itself failed (thread dead/queue gone); results
     /// otherwise arrive async as `HotkeyRebindResult`.
-    fn rebind(&mut self, up: &str, down: &str, intercept: bool) -> Result<()>;
+    fn rebind(&mut self, up: &str, down: &str, intercept: bool) -> Result<HotkeyOpId>;
 
     /// Posts a suspend (stop delivering brightness hotkeys).
     ///
@@ -167,7 +168,7 @@ pub trait HotkeyPort {
     ///
     /// Errors mean the post itself failed (thread dead/queue gone); results
     /// otherwise arrive async as `HotkeyRebindResult`.
-    fn suspend(&mut self) -> Result<()>;
+    fn suspend(&mut self) -> Result<HotkeyOpId>;
 
     /// Posts a resume (resume delivering brightness hotkeys).
     ///
@@ -175,7 +176,7 @@ pub trait HotkeyPort {
     ///
     /// Errors mean the post itself failed (thread dead/queue gone); results
     /// otherwise arrive async as `HotkeyRebindResult`.
-    fn resume(&mut self) -> Result<()>;
+    fn resume(&mut self) -> Result<HotkeyOpId>;
 }
 
 /// Outcome of a [`ConfigStore::save`] attempt.
@@ -217,6 +218,45 @@ struct Topology {
     identified: Vec<MonitorId>,
     /// Displays the pass enumerated but could not identify.
     unidentified: usize,
+}
+
+/// The brightness hotkeys as one rebind hands them to the hotkey thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HotkeyBindings {
+    up: String,
+    down: String,
+    intercept: bool,
+}
+
+impl HotkeyBindings {
+    /// The hotkey values `config` holds.
+    fn of(config: &Config) -> Self {
+        Self {
+            up: config.hotkeys.brightness_up.clone(),
+            down: config.hotkeys.brightness_down.clone(),
+            intercept: config.hotkeys.intercept_brightness_keys,
+        }
+    }
+}
+
+/// An in-place operation posted to the hotkey thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum HotkeyOp {
+    /// Re-registering the brightness hotkeys with these bindings.
+    Rebind(HotkeyBindings),
+    /// Suspending hotkey delivery while the capture field has focus.
+    Suspend,
+    /// Resuming hotkey delivery after a suspend.
+    Resume,
+}
+
+/// A posted hotkey operation whose ack is still due.
+#[derive(Debug)]
+struct WaitingHotkeyOp {
+    id: HotkeyOpId,
+    op: HotkeyOp,
+    /// For the ack deadline.
+    posted: Instant,
 }
 
 /// Main controller for brightness management.
@@ -297,14 +337,14 @@ pub struct Controller<Osd, Ovl, Ddc, Loc, Set, Hk, Store> {
     /// the next `Saved` one. Caps the automatic retry loop at
     /// `SAVE_FAILURE_LIMIT`.
     consecutive_save_failures: u32,
-    /// The in-place hotkey operation currently awaiting its ack, and when it
-    /// was posted (for the ack deadline).
-    pending_hotkey_op: Option<(HotkeyOp, Instant)>,
+    /// Posted hotkey operations whose ack is still due, oldest first.
+    waiting_hotkey_ops: Vec<WaitingHotkeyOp>,
     /// True while a hotkey rebind/suspend/resume has failed or timed out;
     /// cleared by the next successful ack.
     hotkeys_degraded: bool,
-    /// Hotkey bindings/intercept setting to revert to if a rebind fails.
-    prev_hotkeys: Option<(String, String, bool)>,
+    /// What the hotkey thread last confirmed it has registered. Differs from
+    /// the config only while a rebind is in flight.
+    confirmed_hotkeys: HotkeyBindings,
     /// The latest enumeration pass that carried information; what a
     /// hardware report is built from. `None` until one has completed.
     last_topology: Option<Topology>,
@@ -342,6 +382,9 @@ where
         now: Instant,
     ) -> Self {
         let lang = config.language_setting().resolve(&os_languages);
+        // The hotkey thread registered these before the controller exists:
+        // a refused registration ends startup.
+        let confirmed_hotkeys = HotkeyBindings::of(&config);
         Self {
             states: HashMap::new(),
             overlay,
@@ -369,9 +412,9 @@ where
             dirty: SettingsDirty::default(),
             pending_save_since: None,
             consecutive_save_failures: 0,
-            pending_hotkey_op: None,
+            waiting_hotkey_ops: Vec::new(),
             hotkeys_degraded: false,
-            prev_hotkeys: None,
+            confirmed_hotkeys,
             last_topology: None,
             report_waiting: false,
             pending_report: None,
@@ -626,15 +669,10 @@ where
     }
 
     /// Applies one hotkey-binding or intercept-flag change from the dialog:
-    /// stashes the live triple for a possible revert, writes the new values
-    /// into the config, arms the debounced save, and posts the rebind. The
-    /// caller has already marked the one dirty field that changed.
+    /// writes the new values into the config, arms the debounced save, and
+    /// posts the rebind. The caller has already marked the one dirty field
+    /// that changed.
     fn apply_hotkey_change(&mut self, up: String, down: String, intercept: bool, now: Instant) {
-        self.prev_hotkeys = Some((
-            self.config.hotkeys.brightness_up.clone(),
-            self.config.hotkeys.brightness_down.clone(),
-            self.config.hotkeys.intercept_brightness_keys,
-        ));
         self.config.hotkeys.brightness_up = up;
         self.config.hotkeys.brightness_down = down;
         self.config.hotkeys.intercept_brightness_keys = intercept;
@@ -645,8 +683,8 @@ where
     /// Posts the live hotkey thread's bindings/intercept flag to match the
     /// config just applied. Errors mean the post itself never reached the
     /// thread (queue gone / thread dead), so no ack is ever coming — the
-    /// revert to `prev_hotkeys` happens synchronously right here rather than
-    /// waiting on one.
+    /// config falls back synchronously right here rather than waiting on
+    /// one.
     ///
     /// Also clears `capture_active`: every caller of this method is a rebind
     /// that re-registers the hotkey thread, and a re-registration always
@@ -656,19 +694,16 @@ where
     /// was active. Centralizing it here means no caller can forget it.
     fn post_hotkey_rebind(&mut self, now: Instant) {
         self.capture_active = false;
-        self.pending_hotkey_op = Some((HotkeyOp::Rebind, now));
-        let up = self.config.hotkeys.brightness_up.clone();
-        let down = self.config.hotkeys.brightness_down.clone();
-        let intercept = self.config.hotkeys.intercept_brightness_keys;
+        let bindings = HotkeyBindings::of(&self.config);
+        let posted = self
+            .hotkey_port
+            .rebind(&bindings.up, &bindings.down, bindings.intercept);
 
-        if self.hotkey_port.rebind(&up, &down, intercept).is_err() {
+        if let Ok(id) = posted {
+            self.await_hotkey_ack(id, HotkeyOp::Rebind(bindings), now);
+        } else {
             log::error!("Failed to post hotkey rebind; hotkey thread unreachable");
-            self.pending_hotkey_op = None;
-            if let Some((prev_up, prev_down, prev_intercept)) = self.prev_hotkeys.take() {
-                self.config.hotkeys.brightness_up = prev_up;
-                self.config.hotkeys.brightness_down = prev_down;
-                self.config.hotkeys.intercept_brightness_keys = prev_intercept;
-            }
+            self.fall_back_hotkeys();
             // The dirty flag(s) the caller just set are left alone rather
             // than cleared: the reverted config is exactly what belongs on
             // disk, so leaving them dirty is a no-op if nothing else was
@@ -684,16 +719,47 @@ where
         }
     }
 
+    /// Records a posted operation as waiting for its ack.
+    fn await_hotkey_ack(&mut self, id: HotkeyOpId, op: HotkeyOp, now: Instant) {
+        self.waiting_hotkey_ops.push(WaitingHotkeyOp {
+            id,
+            op,
+            posted: now,
+        });
+    }
+
+    /// Takes a failed rebind's values out of the config: it goes to what the
+    /// newest rebind still in flight asked for, or else to what the thread
+    /// last confirmed. Returns whether that changed the config.
+    fn fall_back_hotkeys(&mut self) -> bool {
+        let target = self
+            .waiting_hotkey_ops
+            .iter()
+            .rev()
+            .find_map(|w| match &w.op {
+                HotkeyOp::Rebind(bindings) => Some(bindings),
+                HotkeyOp::Suspend | HotkeyOp::Resume => None,
+            })
+            .unwrap_or(&self.confirmed_hotkeys);
+        if *target == HotkeyBindings::of(&self.config) {
+            return false;
+        }
+        self.config.hotkeys.brightness_up.clone_from(&target.up);
+        self.config.hotkeys.brightness_down.clone_from(&target.down);
+        self.config.hotkeys.intercept_brightness_keys = target.intercept;
+        true
+    }
+
     /// Posts a suspend so the hotkey thread stops delivering brightness
     /// hotkeys while the capture field has focus. A failed post means the
     /// thread is unreachable, so no ack is ever coming: there is no config
     /// change to revert (unlike a rebind), so this only raises the degraded
     /// warning.
     fn post_hotkey_suspend(&mut self, now: Instant) {
-        self.pending_hotkey_op = Some((HotkeyOp::Suspend, now));
-        if self.hotkey_port.suspend().is_err() {
+        if let Ok(id) = self.hotkey_port.suspend() {
+            self.await_hotkey_ack(id, HotkeyOp::Suspend, now);
+        } else {
             log::error!("Failed to post hotkey suspend; hotkey thread unreachable");
-            self.pending_hotkey_op = None;
             self.hotkeys_degraded = true;
             self.settings
                 .hotkey_error(strings(self.lang).hotkey_status_unreachable);
@@ -705,85 +771,46 @@ where
     /// [`Self::post_hotkey_suspend`]: nothing to revert, just the degraded
     /// warning.
     fn post_hotkey_resume(&mut self, now: Instant) {
-        self.pending_hotkey_op = Some((HotkeyOp::Resume, now));
-        if self.hotkey_port.resume().is_err() {
+        if let Ok(id) = self.hotkey_port.resume() {
+            self.await_hotkey_ack(id, HotkeyOp::Resume, now);
+        } else {
             log::error!("Failed to post hotkey resume; hotkey thread unreachable");
-            self.pending_hotkey_op = None;
             self.hotkeys_degraded = true;
             self.settings
                 .hotkey_error(strings(self.lang).hotkey_status_unreachable);
         }
     }
 
-    /// Handles an ack, or a deadline expiry treated exactly like one, for the
-    /// hotkey thread's most recent posted operation.
-    ///
-    /// An ack that arrives with nothing pending, or whose `op` does not match
-    /// the operation actually pending, is stale and changes nothing.
-    ///
-    /// Nothing pending means the operation was resolved before this ack
-    /// arrived, as when the watchdog's ack deadline passed and either
-    /// reverted the config (a failed rebind) or simply moved on
-    /// (suspend/resume); the thread's actual registration state is then no
-    /// longer knowable from here. Adopting a late success as ground truth
-    /// would leave `config` on the old binding while the thread believes it
-    /// registered the new one, silently diverged with no warning left to say
-    /// so; a late failure would show a second, different error for an
-    /// operation already resolved. Either way the honest move is to change
-    /// nothing and let the dialog's own next rebind (which re-posts both
-    /// bindings) resolve any divergence deterministically.
-    ///
-    /// A non-matching `op` is the ack of an operation that a newer post of
-    /// another kind has superseded, and it arrives in ordinary use: every
-    /// post overwrites the pending slot, so when focus moves from one capture
-    /// field to the other, the resume's ack finds the suspend that followed
-    /// it pending. The `op` check is the primary guard that keeps such an ack
-    /// from resolving the newer operation; it cannot tell two posts of the
-    /// same kind apart.
-    ///
-    /// A successful rebind is otherwise a recovery signal: it clears
-    /// `hotkeys_degraded` even if an earlier attempt had set it, because a
-    /// working binding right now is what "recoverable" means for this
-    /// warning. A hook-install fallback is reported as a notice, not an
-    /// error — the rebind itself still succeeded. A failure reverts the
-    /// config if the op was a rebind (the only op with a config change to
-    /// undo) and re-arms the save so the revert reaches disk even when the
-    /// optimistic value was already written there.
+    /// Handles the hotkey thread's ack for the posted operation `id`; an ack
+    /// that no operation waits for changes nothing. "Acks are matched to
+    /// their operation." in `docs/architecture.md` has the rules, and why a
+    /// late ack is ignored.
     fn handle_hotkey_rebind_result(
         &mut self,
-        op: HotkeyOp,
+        id: HotkeyOpId,
         success: bool,
         fallback_active: bool,
         error: Option<String>,
         restore_error: Option<String>,
         now: Instant,
     ) {
-        match self.pending_hotkey_op {
-            None => {
-                log::debug!(op:? = op, success; "Ignoring hotkey ack with no operation pending (stale/late)");
-                return;
-            }
-            Some((pending_op, _)) if pending_op != op => {
-                log::debug!(
-                    op:? = op,
-                    pending_op:? = pending_op,
-                    success;
-                    "Ignoring hotkey ack for a different operation than the one pending (stale/late)"
-                );
-                return;
-            }
-            Some(_) => {}
-        }
-        self.pending_hotkey_op = None;
+        let Some(position) = self.waiting_hotkey_ops.iter().position(|w| w.id == id) else {
+            log::debug!(seq = id.0, success; "Ignoring hotkey ack that no operation waits for (late, or its thread was replaced)");
+            return;
+        };
+        let answered = self.waiting_hotkey_ops.remove(position);
 
         if success {
-            if op == HotkeyOp::Rebind {
-                self.prev_hotkeys = None;
-            }
             self.hotkeys_degraded = false;
-            if fallback_active {
-                self.settings
-                    .hotkey_notice(strings(self.lang).hotkey_notice_interception_unavailable);
+            if let HotkeyOp::Rebind(bindings) = answered.op {
+                // The thread reports a missing hook with every rebind and
+                // resume; only the one that asked for the hook is news.
+                let switched_on = bindings.intercept && !self.confirmed_hotkeys.intercept;
+                self.confirmed_hotkeys = bindings;
+                if fallback_active && switched_on {
+                    self.settings
+                        .hotkey_notice(strings(self.lang).hotkey_notice_interception_unavailable);
+                }
             }
             return;
         }
@@ -796,19 +823,15 @@ where
             (Some(error), None) => error,
             (None, _) => strings(self.lang).hotkey_status_unknown_error.to_string(),
         };
-        self.fail_hotkey_op(op, &message, now);
+        self.fail_hotkey_op(&answered.op, &message, now);
     }
 
-    /// Reverts a failed rebind's config change (if one is pending), marks the
-    /// hotkey subsystem degraded, and tells the dialog. Shared by the ack
-    /// path and the ack-timeout watchdog.
-    fn fail_hotkey_op(&mut self, op: HotkeyOp, message: &str, now: Instant) {
-        if op == HotkeyOp::Rebind
-            && let Some((up, down, intercept)) = self.prev_hotkeys.take()
-        {
-            self.config.hotkeys.brightness_up = up;
-            self.config.hotkeys.brightness_down = down;
-            self.config.hotkeys.intercept_brightness_keys = intercept;
+    /// Marks the hotkey subsystem degraded and tells the dialog; a failed
+    /// rebind's values also leave the config, and the save is re-armed so
+    /// that reaches disk even when the optimistic value was already written
+    /// there. Shared by the ack path and the ack-deadline watchdog.
+    fn fail_hotkey_op(&mut self, op: &HotkeyOp, message: &str, now: Instant) {
+        if matches!(op, HotkeyOp::Rebind(_)) && self.fall_back_hotkeys() {
             self.dirty.hotkey_up = true;
             self.dirty.hotkey_down = true;
             self.dirty.intercept = true;
@@ -822,11 +845,17 @@ where
 
     /// Reacts to a hotkey thread respawn (dead worker thread replaced).
     ///
-    /// A fresh thread starts with nothing registered, so if the capture
-    /// field currently has focus, interception must be suspended on it too —
+    /// The replacement registered [`Self::hotkey_config`], and the dead
+    /// thread's acks will not come: "Acks are matched to their operation." in
+    /// `docs/architecture.md`.
+    ///
+    /// A fresh thread registers everything, so if the capture field
+    /// currently has focus, interception must be suspended on it too —
     /// otherwise the new thread would deliver brightness hotkeys straight
     /// into what should be a suspended capture session.
     pub fn hotkey_thread_respawned(&mut self, now: Instant) {
+        self.confirmed_hotkeys = HotkeyBindings::of(&self.config);
+        self.waiting_hotkey_ops.clear();
         if self.capture_active {
             self.post_hotkey_suspend(now);
         }
@@ -839,11 +868,8 @@ where
     /// the process started with.
     #[must_use]
     pub fn hotkey_config(&self) -> (String, String, bool) {
-        (
-            self.config.hotkeys.brightness_up.clone(),
-            self.config.hotkeys.brightness_down.clone(),
-            self.config.hotkeys.intercept_brightness_keys,
-        )
+        let bindings = HotkeyBindings::of(&self.config);
+        (bindings.up, bindings.down, bindings.intercept)
     }
 
     /// Resets the eleven settings-dialog fields to their defaults and schedules
@@ -854,9 +880,7 @@ where
     /// would post a no-op round-trip (and a real chance of the ack-timeout
     /// path firing) on every restore that never touched hotkeys at all.
     fn handle_restore_defaults(&mut self, now: Instant) {
-        let up_before = self.config.hotkeys.brightness_up.clone();
-        let down_before = self.config.hotkeys.brightness_down.clone();
-        let intercept_before = self.config.hotkeys.intercept_brightness_keys;
+        let hotkeys_before = HotkeyBindings::of(&self.config);
 
         self.config.restore_defaults();
 
@@ -880,11 +904,7 @@ where
         self.apply_language();
         self.apply_appearance();
 
-        let hotkeys_changed = up_before != self.config.hotkeys.brightness_up
-            || down_before != self.config.hotkeys.brightness_down
-            || intercept_before != self.config.hotkeys.intercept_brightness_keys;
-        if hotkeys_changed {
-            self.prev_hotkeys = Some((up_before, down_before, intercept_before));
+        if hotkeys_before != HotkeyBindings::of(&self.config) {
             self.post_hotkey_rebind(now);
         }
     }
@@ -1609,12 +1629,14 @@ where
             self.refresh.abort();
         }
 
-        if let Some((op, since)) = self.pending_hotkey_op
-            && now.saturating_duration_since(since) >= REBIND_TIMEOUT
+        while let Some(position) = self
+            .waiting_hotkey_ops
+            .iter()
+            .position(|w| now.saturating_duration_since(w.posted) >= REBIND_TIMEOUT)
         {
+            let op = self.waiting_hotkey_ops.remove(position).op;
             log::error!(op:? = op; "Hotkey thread did not respond to posted operation");
-            self.pending_hotkey_op = None;
-            self.fail_hotkey_op(op, strings(self.lang).hotkey_status_no_response, now);
+            self.fail_hotkey_op(&op, strings(self.lang).hotkey_status_no_response, now);
         }
 
         // No refresh left to wait for — it could not be sent, or was just
@@ -1691,14 +1713,14 @@ where
                 self.flush_pending_settings(now);
             }
             BrightnessMessage::HotkeyRebindResult {
-                op,
+                id,
                 success,
                 fallback_active,
                 error,
                 restore_error,
             } => {
                 self.handle_hotkey_rebind_result(
-                    op,
+                    id,
                     success,
                     fallback_active,
                     error,

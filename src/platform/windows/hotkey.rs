@@ -39,7 +39,7 @@ use windows::core::w;
 
 use crate::core::controller::HotkeyPort;
 use crate::core::i18n::Strings;
-use crate::core::state::{BrightnessMessage, HotkeyOp};
+use crate::core::state::{BrightnessMessage, HotkeyOpId};
 use crate::error::{BrightnessError, Result};
 use crate::platform::windows::last_error_as_brightness_error;
 
@@ -111,7 +111,8 @@ pub enum HotkeyThreadCommand {
 /// [`HotkeyCommandQueue`], which the binary names.
 #[derive(Debug, Clone)]
 pub struct QueuedCommand {
-    /// Monotonic per-port sequence number, unique across every post.
+    /// Monotonic per-port sequence number, unique across every post. The
+    /// command's ack carries it back as its `HotkeyOpId`.
     pub seq: u64,
     /// The operation itself.
     pub command: HotkeyThreadCommand,
@@ -126,11 +127,11 @@ pub type HotkeyCommandQueue = Arc<Mutex<VecDeque<QueuedCommand>>>;
 
 /// Drains every command currently queued, releasing the lock before the
 /// caller acts on any of them.
-fn drain_commands(queue: &HotkeyCommandQueue) -> Vec<HotkeyThreadCommand> {
+fn drain_commands(queue: &HotkeyCommandQueue) -> Vec<QueuedCommand> {
     let mut guard = queue
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    guard.drain(..).map(|entry| entry.command).collect()
+    guard.drain(..).collect()
 }
 
 /// What [`reconcile_failed_wake`] found when a post's wake failed.
@@ -638,14 +639,14 @@ impl HotkeyManager {
     /// thread is gone there is nothing left to notify.
     fn send_ack(
         &self,
-        op: HotkeyOp,
+        id: HotkeyOpId,
         success: bool,
         fallback_active: bool,
         error: Option<String>,
         restore_error: Option<String>,
     ) {
         let _ = self.sender.send(BrightnessMessage::HotkeyRebindResult {
-            op,
+            id,
             success,
             fallback_active,
             error,
@@ -660,8 +661,9 @@ impl HotkeyManager {
     /// to put back) — this should not happen in practice since the dialog
     /// validates strings before posting, but the thread must never trust
     /// that from across a channel.
-    fn handle_command(&mut self, command: HotkeyThreadCommand) {
-        match command {
+    fn handle_command(&mut self, entry: QueuedCommand) {
+        let id = HotkeyOpId(entry.seq);
+        match entry.command {
             HotkeyThreadCommand::Rebind {
                 up,
                 down,
@@ -671,36 +673,30 @@ impl HotkeyManager {
                 match parsed {
                     Ok((up, down)) => match self.apply_bindings(up, down, intercept) {
                         Ok(fallback_active) => {
-                            self.send_ack(HotkeyOp::Rebind, true, fallback_active, None, None);
+                            self.send_ack(id, true, fallback_active, None, None);
                         }
                         Err(e) => {
                             // Both details go up raw: the sentence that joins
                             // them is the controller's, in its language.
                             let restore_error = self.restore_previous_bindings();
-                            self.send_ack(
-                                HotkeyOp::Rebind,
-                                false,
-                                false,
-                                Some(e.to_string()),
-                                restore_error,
-                            );
+                            self.send_ack(id, false, false, Some(e.to_string()), restore_error);
                         }
                     },
                     Err(e) => {
-                        self.send_ack(HotkeyOp::Rebind, false, false, Some(e.to_string()), None);
+                        self.send_ack(id, false, false, Some(e.to_string()), None);
                     }
                 }
             }
             HotkeyThreadCommand::Suspend => {
                 self.suspend_all();
-                self.send_ack(HotkeyOp::Suspend, true, false, None, None);
+                self.send_ack(id, true, false, None, None);
             }
             HotkeyThreadCommand::Resume => match self.resume() {
                 Ok(fallback_active) => {
-                    self.send_ack(HotkeyOp::Resume, true, fallback_active, None, None);
+                    self.send_ack(id, true, fallback_active, None, None);
                 }
                 Err(e) => {
-                    self.send_ack(HotkeyOp::Resume, false, false, Some(e.to_string()), None);
+                    self.send_ack(id, false, false, Some(e.to_string()), None);
                 }
             },
         }
@@ -761,8 +757,8 @@ impl HotkeyManager {
                         }
                     }
                 } else if msg.hwnd.is_invalid() && msg.message == WM_APP_HOTKEY_WAKE {
-                    for command in drain_commands(queue) {
-                        self.handle_command(command);
+                    for entry in drain_commands(queue) {
+                        self.handle_command(entry);
                     }
                 }
 
@@ -942,13 +938,24 @@ pub fn run_hotkey_thread(
         return;
     }
 
-    // SAFETY: no preconditions; this reads the calling thread's own id.
-    thread_id.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
-    let _published_id = ClearOnExit(&thread_id);
+    let _published_id = take_over_commands(&thread_id, &queue);
 
     let _ = ready_tx.send(Ok(()));
 
     manager.run_message_loop(&queue);
+}
+
+/// Makes the calling thread the one commands are addressed to, until the
+/// returned guard drops. Commands a dead predecessor left queued are dropped
+/// first, while the id is still 0 and no post is accepted: "Acks are matched
+/// to their operation." in `docs/architecture.md` says why.
+fn take_over_commands<'a>(thread_id: &'a AtomicU32, queue: &HotkeyCommandQueue) -> ClearOnExit<'a> {
+    queue
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+    thread_id.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
+    ClearOnExit(thread_id)
 }
 
 /// Stores 0 into the wrapped cell when dropped. Holding one across the
@@ -1009,10 +1016,10 @@ impl HotkeyPortImpl {
     /// thread.
     ///
     /// A failed wake is settled by [`reconcile_failed_wake`]. Left queued,
-    /// the command would be applied by a later, unrelated wake, or by a
-    /// respawned thread sharing this queue, after the caller has treated it
-    /// as failed. "A hotkey command whose wake failed is rolled back only if
-    /// it is still queued." in `docs/architecture.md` has the whole rule.
+    /// the command would be applied by a later, unrelated wake, after the
+    /// caller has treated it as failed. "A hotkey command whose wake failed
+    /// is rolled back only if it is still queued." in `docs/architecture.md`
+    /// has the whole rule.
     ///
     /// # Errors
     ///
@@ -1022,7 +1029,7 @@ impl HotkeyPortImpl {
     /// check and the post) while the command was still queued. A poisoned
     /// queue lock is recovered rather than reported: the queue is plain data
     /// a panicking thread cannot leave torn.
-    fn post(&mut self, command: HotkeyThreadCommand) -> Result<()> {
+    fn post(&mut self, command: HotkeyThreadCommand) -> Result<HotkeyOpId> {
         let tid = self.thread_id.load(Ordering::SeqCst);
         if tid == 0 {
             return Err(BrightnessError::ChannelSend);
@@ -1053,12 +1060,12 @@ impl HotkeyPortImpl {
                 }
             }
         }
-        Ok(())
+        Ok(HotkeyOpId(seq))
     }
 }
 
 impl HotkeyPort for HotkeyPortImpl {
-    fn rebind(&mut self, up: &str, down: &str, intercept: bool) -> Result<()> {
+    fn rebind(&mut self, up: &str, down: &str, intercept: bool) -> Result<HotkeyOpId> {
         self.post(HotkeyThreadCommand::Rebind {
             up: up.to_string(),
             down: down.to_string(),
@@ -1066,11 +1073,11 @@ impl HotkeyPort for HotkeyPortImpl {
         })
     }
 
-    fn suspend(&mut self) -> Result<()> {
+    fn suspend(&mut self) -> Result<HotkeyOpId> {
         self.post(HotkeyThreadCommand::Suspend)
     }
 
-    fn resume(&mut self) -> Result<()> {
+    fn resume(&mut self) -> Result<HotkeyOpId> {
         self.post(HotkeyThreadCommand::Resume)
     }
 }
@@ -1643,9 +1650,12 @@ mod tests {
         let drained = drain_commands(&queue);
 
         assert_eq!(drained.len(), 3);
-        assert!(matches!(drained[0], HotkeyThreadCommand::Suspend));
-        assert!(matches!(drained[1], HotkeyThreadCommand::Rebind { .. }));
-        assert!(matches!(drained[2], HotkeyThreadCommand::Resume));
+        assert!(matches!(drained[0].command, HotkeyThreadCommand::Suspend));
+        assert!(matches!(
+            drained[1].command,
+            HotkeyThreadCommand::Rebind { .. }
+        ));
+        assert!(matches!(drained[2].command, HotkeyThreadCommand::Resume));
         assert!(
             queue.lock().unwrap().is_empty(),
             "drain must remove everything it returns"
@@ -1830,13 +1840,60 @@ mod tests {
     }
 
     #[test]
+    fn each_ack_carries_the_id_of_the_command_it_answers() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut hotkeys = HotkeyManager::for_test(tx);
+
+        // Neither command reaches Win32: the rebind fails to parse, and the
+        // suspend finds nothing registered.
+        hotkeys.handle_command(QueuedCommand {
+            seq: 41,
+            command: HotkeyThreadCommand::Rebind {
+                up: "no such key".to_string(),
+                down: "Ctrl+Shift+Down".to_string(),
+                intercept: false,
+            },
+        });
+        hotkeys.handle_command(QueuedCommand {
+            seq: 42,
+            command: HotkeyThreadCommand::Suspend,
+        });
+
+        let acks: Vec<(HotkeyOpId, bool)> = rx
+            .try_iter()
+            .map(|message| match message {
+                BrightnessMessage::HotkeyRebindResult { id, success, .. } => (id, success),
+                other => panic!("unexpected message {other:?}"),
+            })
+            .collect();
+        assert_eq!(acks, [(HotkeyOpId(41), false), (HotkeyOpId(42), true)]);
+    }
+
+    #[test]
+    fn a_thread_discards_what_its_predecessor_left_queued_before_it_takes_commands() {
+        let thread_id = AtomicU32::new(0);
+        let queue: HotkeyCommandQueue = Arc::new(Mutex::new(VecDeque::new()));
+        enqueue(&queue, 3, HotkeyThreadCommand::Suspend);
+
+        let published = take_over_commands(&thread_id, &queue);
+
+        assert!(
+            queue.lock().unwrap().is_empty(),
+            "the controller has given up on these; running them now would undo newer bindings"
+        );
+        assert_ne!(thread_id.load(Ordering::SeqCst), 0);
+        drop(published);
+        assert_eq!(thread_id.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
     fn a_failed_rebind_reports_the_restore_error_separately() {
         // The thread hands both raw errors to the controller instead of
         // composing a sentence: the sentence's language lives there.
         let (tx, rx) = std::sync::mpsc::channel();
         let hotkeys = HotkeyManager::for_test(tx);
         hotkeys.send_ack(
-            HotkeyOp::Rebind,
+            HotkeyOpId(0),
             false,
             false,
             Some("boom".to_string()),

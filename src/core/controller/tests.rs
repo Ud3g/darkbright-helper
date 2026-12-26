@@ -169,9 +169,21 @@ struct FakeHotkeyPort {
     resumes: u32,
     /// When true, the next call returns `Err` (one-shot).
     fail_next: bool,
+    /// Successful posts so far; each gets the next id, as the real port's do.
+    posted: u64,
 }
 
 impl FakeHotkeyPort {
+    fn next_id(&mut self) -> HotkeyOpId {
+        self.posted += 1;
+        self.last_id()
+    }
+
+    /// The id of the newest successful post.
+    fn last_id(&self) -> HotkeyOpId {
+        HotkeyOpId(self.posted)
+    }
+
     /// Consumes `fail_next` and reports whether this call should fail.
     fn take_fail(&mut self) -> bool {
         std::mem::take(&mut self.fail_next)
@@ -179,27 +191,27 @@ impl FakeHotkeyPort {
 }
 
 impl HotkeyPort for FakeHotkeyPort {
-    fn rebind(&mut self, up: &str, down: &str, intercept: bool) -> Result<()> {
+    fn rebind(&mut self, up: &str, down: &str, intercept: bool) -> Result<HotkeyOpId> {
         if self.take_fail() {
             return Err(BrightnessError::ChannelSend);
         }
         self.rebinds
             .push((up.to_string(), down.to_string(), intercept));
-        Ok(())
+        Ok(self.next_id())
     }
-    fn suspend(&mut self) -> Result<()> {
+    fn suspend(&mut self) -> Result<HotkeyOpId> {
         if self.take_fail() {
             return Err(BrightnessError::ChannelSend);
         }
         self.suspends += 1;
-        Ok(())
+        Ok(self.next_id())
     }
-    fn resume(&mut self) -> Result<()> {
+    fn resume(&mut self) -> Result<HotkeyOpId> {
         if self.take_fail() {
             return Err(BrightnessError::ChannelSend);
         }
         self.resumes += 1;
-        Ok(())
+        Ok(self.next_id())
     }
 }
 
@@ -257,6 +269,41 @@ fn test_controller_with(
 
 fn german_os() -> Vec<String> {
     vec!["de-DE".to_string(), "en-US".to_string()]
+}
+
+/// The hotkey thread's answer to the operation `id`: accepted, or refused
+/// with the error "taken".
+fn hotkey_answer(id: HotkeyOpId, success: bool) -> BrightnessMessage {
+    BrightnessMessage::HotkeyRebindResult {
+        id,
+        success,
+        fallback_active: false,
+        error: (!success).then(|| "taken".to_string()),
+        restore_error: None,
+    }
+}
+
+/// The posted hotkey operations still awaiting their ack, oldest first.
+fn waiting_ops(c: &TestController) -> Vec<HotkeyOp> {
+    c.waiting_hotkey_ops.iter().map(|w| w.op.clone()).collect()
+}
+
+/// Changes the brightness-up binding as the dialog does; returns the id
+/// of the rebind that posts.
+fn change_hotkey_up(c: &mut TestController, binding: &str, at: Instant) -> HotkeyOpId {
+    c.handle_message(
+        BrightnessMessage::SettingChanged(SettingChange::HotkeyUp(binding.to_string())),
+        at,
+    )
+    .unwrap();
+    c.hotkey_port.last_id()
+}
+
+/// The brightness-up binding the next debounced save writes.
+fn saved_hotkey_up(c: &mut TestController, at: Instant) -> String {
+    c.check_pending_save(at + SAVE_DEBOUNCE);
+    let (config, ..) = c.store.saves.last().expect("a save was due");
+    config.hotkeys.brightness_up.clone()
 }
 
 /// Seeds a monitor state and returns its id.
@@ -1594,17 +1641,8 @@ fn tray_menu_data_carries_the_live_hotkey_bindings() {
         base,
     )
     .unwrap();
-    c.handle_message(
-        BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Rebind,
-            success: true,
-            fallback_active: false,
-            error: None,
-            restore_error: None,
-        },
-        base,
-    )
-    .unwrap();
+    c.handle_message(hotkey_answer(c.hotkey_port.last_id(), true), base)
+        .unwrap();
 
     let (reply_tx, reply_rx) = mpsc::channel();
     c.handle_message(BrightnessMessage::TrayMenuOpening { reply_tx }, base)
@@ -1963,17 +2001,17 @@ fn restore_defaults_does_not_rebind_hotkeys_when_unchanged() {
         c.hotkey_port.rebinds.is_empty(),
         "unchanged hotkeys must not trigger a live rebind"
     );
-    assert!(c.prev_hotkeys.is_none());
 }
 
 #[test]
 fn restore_defaults_rebind_failure_reverts_only_hotkey_fields() {
     let base = Instant::now();
-    let mut c = test_controller(base);
-    c.config.hotkeys.brightness_up = "Ctrl+Alt+Up".to_string();
-    c.config.hotkeys.brightness_down = "Ctrl+Alt+Down".to_string();
-    c.config.hotkeys.intercept_brightness_keys = true;
-    c.config.brightness.step_percent = 30;
+    let mut config = Config::default();
+    config.hotkeys.brightness_up = "Ctrl+Alt+Up".to_string();
+    config.hotkeys.brightness_down = "Ctrl+Alt+Down".to_string();
+    config.hotkeys.intercept_brightness_keys = true;
+    config.brightness.step_percent = 30;
+    let mut c = test_controller_with(config, Vec::new(), base);
     c.hotkey_port.fail_next = true;
 
     c.handle_message(
@@ -2013,7 +2051,7 @@ fn restore_defaults_rebind_failure_reverts_only_hotkey_fields() {
 // ── Hotkey rebind flow ──────────────────────────────────────────────
 
 #[test]
-fn setting_changed_hotkey_up_stashes_prev_and_posts_a_rebind() {
+fn setting_changed_hotkey_up_posts_a_rebind() {
     let base = Instant::now();
     let mut c = test_controller(base);
 
@@ -2026,18 +2064,10 @@ fn setting_changed_hotkey_up_stashes_prev_and_posts_a_rebind() {
     assert_eq!(c.config.hotkeys.brightness_up, "Alt+Up");
     assert!(c.dirty.hotkey_up);
     assert_eq!(c.pending_save_since, Some(base));
-    assert_eq!(c.pending_hotkey_op, Some((HotkeyOp::Rebind, base)));
+    assert!(matches!(waiting_ops(&c)[..], [HotkeyOp::Rebind(_)]));
     assert_eq!(
         c.hotkey_port.rebinds,
         vec![("Alt+Up".to_string(), DEFAULT_HOTKEY_DOWN.to_string(), false)]
-    );
-    assert_eq!(
-        c.prev_hotkeys,
-        Some((
-            DEFAULT_HOTKEY_UP.to_string(),
-            DEFAULT_HOTKEY_DOWN.to_string(),
-            false
-        ))
     );
 }
 
@@ -2063,8 +2093,7 @@ fn setting_changed_hotkey_reverts_synchronously_when_the_post_itself_fails() {
     assert!(!c.dirty.hotkey_down, "never touched by this change");
     assert!(!c.dirty.intercept, "never touched by this change");
     assert!(c.hotkeys_degraded);
-    assert!(c.prev_hotkeys.is_none());
-    assert!(c.pending_hotkey_op.is_none());
+    assert_eq!(waiting_ops(&c), []);
     assert_eq!(
         c.settings.errors,
         vec!["Could not reach the hotkey thread".to_string()]
@@ -2085,13 +2114,7 @@ fn sync_post_failure_does_not_drop_an_earlier_still_dirty_change() {
     )
     .unwrap();
     c.handle_message(
-        BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Rebind,
-            success: true,
-            fallback_active: false,
-            error: None,
-            restore_error: None,
-        },
+        hotkey_answer(c.hotkey_port.last_id(), true),
         base + Duration::from_millis(50),
     )
     .unwrap();
@@ -2130,17 +2153,8 @@ fn hotkey_rebind_result_with_no_pending_op_is_ignored() {
     let base = Instant::now();
     let mut c = test_controller(base);
 
-    c.handle_message(
-        BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Rebind,
-            success: true,
-            fallback_active: false,
-            error: None,
-            restore_error: None,
-        },
-        base,
-    )
-    .unwrap();
+    c.handle_message(hotkey_answer(c.hotkey_port.last_id(), true), base)
+        .unwrap();
 
     assert!(!c.hotkeys_degraded);
     assert_eq!(c.settings.refreshed, []);
@@ -2149,34 +2163,17 @@ fn hotkey_rebind_result_with_no_pending_op_is_ignored() {
 }
 
 #[test]
-fn hotkey_rebind_result_for_a_different_op_than_pending_is_ignored() {
-    // A Suspend is in flight; the ack of a Rebind must not be consumed as if
-    // it resolved the Suspend. Such an ack belongs to an operation a newer
-    // post superseded, which happens in ordinary use.
+fn a_hotkey_ack_settles_only_the_operation_it_names() {
     let base = Instant::now();
     let mut c = test_controller(base);
-
     c.handle_message(BrightnessMessage::HotkeyCaptureStarted, base)
         .unwrap();
-    assert_eq!(c.pending_hotkey_op, Some((HotkeyOp::Suspend, base)));
 
-    c.handle_message(
-        BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Rebind,
-            success: true,
-            fallback_active: false,
-            error: None,
-            restore_error: None,
-        },
-        base,
-    )
-    .unwrap();
+    // Not the suspend's id: an operation that already timed out, say.
+    c.handle_message(hotkey_answer(HotkeyOpId(999), false), base)
+        .unwrap();
 
-    assert_eq!(
-        c.pending_hotkey_op,
-        Some((HotkeyOp::Suspend, base)),
-        "the mismatched ack must not clear the actually-pending op"
-    );
+    assert_eq!(waiting_ops(&c), [HotkeyOp::Suspend]);
     assert!(!c.hotkeys_degraded);
     assert_eq!(c.settings.refreshed, []);
     assert_eq!(c.settings.errors, Vec::<String>::new());
@@ -2205,13 +2202,7 @@ fn a_late_ack_after_the_watchdog_already_reverted_is_ignored() {
 
     // The thread was only slow, not dead, and answers success afterward.
     c.handle_message(
-        BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Rebind,
-            success: true,
-            fallback_active: false,
-            error: None,
-            restore_error: None,
-        },
+        hotkey_answer(c.hotkey_port.last_id(), true),
         past_deadline + Duration::from_millis(100),
     )
     .unwrap();
@@ -2227,7 +2218,7 @@ fn a_late_ack_after_the_watchdog_already_reverted_is_ignored() {
     assert_eq!(c.settings.errors.len(), errors_before);
     assert_eq!(c.settings.refreshed.len(), refreshed_before);
     assert_eq!(c.store.saves.len(), saves_before);
-    assert!(c.pending_hotkey_op.is_none());
+    assert_eq!(waiting_ops(&c), []);
 }
 
 #[test]
@@ -2249,7 +2240,7 @@ fn a_late_failure_ack_after_the_watchdog_already_reverted_is_ignored() {
     // A NAK for the same, already-resolved operation arrives even later.
     c.handle_message(
         BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Rebind,
+            id: c.hotkey_port.last_id(),
             success: false,
             fallback_active: false,
             error: Some("device busy".to_string()),
@@ -2268,40 +2259,26 @@ fn a_late_failure_ack_after_the_watchdog_already_reverted_is_ignored() {
 }
 
 #[test]
-fn a_resume_ack_does_not_clear_an_in_flight_rebinds_revert_stash() {
+fn a_resume_ack_leaves_a_rebind_in_flight_to_its_own_ack() {
     let base = Instant::now();
     let mut c = test_controller(base);
+    let change = change_hotkey_up(&mut c, "Alt+Up", base);
+    c.handle_message(BrightnessMessage::HotkeyCaptureStarted, base)
+        .unwrap();
+    c.handle_message(BrightnessMessage::HotkeyCaptureEnded, base)
+        .unwrap();
+    let resume = c.hotkey_port.last_id();
 
-    // A rebind's revert stash is parked while a later-in-flight op
-    // (e.g. a capture-suspend's resume) also has an ack outstanding.
-    c.prev_hotkeys = Some((
-        DEFAULT_HOTKEY_UP.to_string(),
-        DEFAULT_HOTKEY_DOWN.to_string(),
-        false,
-    ));
-    c.pending_hotkey_op = Some((HotkeyOp::Resume, base));
+    c.handle_message(hotkey_answer(resume, true), base).unwrap();
+    assert_eq!(c.config.hotkeys.brightness_up, "Alt+Up");
 
-    c.handle_message(
-        BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Resume,
-            success: true,
-            fallback_active: false,
-            error: None,
-            restore_error: None,
-        },
-        base + Duration::from_millis(10),
-    )
-    .unwrap();
-
-    assert!(
-        c.prev_hotkeys.is_some(),
-        "a non-rebind ack must not discard a pending rebind's revert stash"
-    );
-    assert!(c.pending_hotkey_op.is_none());
+    c.handle_message(hotkey_answer(change, false), base)
+        .unwrap();
+    assert_eq!(c.config.hotkeys.brightness_up, DEFAULT_HOTKEY_UP);
 }
 
 #[test]
-fn hotkey_rebind_result_success_clears_pending_and_prev_hotkeys() {
+fn hotkey_rebind_result_success_settles_the_operation() {
     let base = Instant::now();
     let mut c = test_controller(base);
     c.handle_message(
@@ -2309,23 +2286,15 @@ fn hotkey_rebind_result_success_clears_pending_and_prev_hotkeys() {
         base,
     )
     .unwrap();
-    assert!(c.pending_hotkey_op.is_some());
-    assert!(c.prev_hotkeys.is_some());
+    assert!(matches!(waiting_ops(&c)[..], [HotkeyOp::Rebind(_)]));
 
     c.handle_message(
-        BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Rebind,
-            success: true,
-            fallback_active: false,
-            error: None,
-            restore_error: None,
-        },
+        hotkey_answer(c.hotkey_port.last_id(), true),
         base + Duration::from_millis(50),
     )
     .unwrap();
 
-    assert!(c.pending_hotkey_op.is_none());
-    assert!(c.prev_hotkeys.is_none());
+    assert_eq!(waiting_ops(&c), []);
     assert!(!c.hotkeys_degraded);
     assert_eq!(c.settings.notices, Vec::<String>::new());
 }
@@ -2342,7 +2311,7 @@ fn hotkey_rebind_result_fallback_active_shows_a_notice() {
 
     c.handle_message(
         BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Rebind,
+            id: c.hotkey_port.last_id(),
             success: true,
             fallback_active: true,
             error: None,
@@ -2352,8 +2321,7 @@ fn hotkey_rebind_result_fallback_active_shows_a_notice() {
     )
     .unwrap();
 
-    assert!(c.pending_hotkey_op.is_none());
-    assert!(c.prev_hotkeys.is_none());
+    assert_eq!(waiting_ops(&c), []);
     assert!(!c.hotkeys_degraded, "the rebind still succeeded");
     assert_eq!(
         c.settings.notices,
@@ -2381,7 +2349,7 @@ fn hotkey_rebind_result_failure_reverts_and_reschedules_the_save() {
     let nak_time = base + SAVE_DEBOUNCE + Duration::from_millis(100);
     c.handle_message(
         BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Rebind,
+            id: c.hotkey_port.last_id(),
             success: false,
             fallback_active: false,
             error: Some("device busy".to_string()),
@@ -2397,8 +2365,7 @@ fn hotkey_rebind_result_failure_reverts_and_reschedules_the_save() {
     assert_eq!(c.settings.errors, vec!["device busy".to_string()]);
     assert_eq!(c.settings.refreshed.len(), 1);
     assert_eq!(c.pending_save_since, Some(nak_time));
-    assert!(c.prev_hotkeys.is_none());
-    assert!(c.pending_hotkey_op.is_none());
+    assert_eq!(waiting_ops(&c), []);
 
     // The reverted value actually reaches disk.
     c.check_pending_save(nak_time + SAVE_DEBOUNCE);
@@ -2424,7 +2391,7 @@ fn hotkey_rebind_failure_reverts_the_binding_the_tray_menu_reports() {
 
     c.handle_message(
         BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Rebind,
+            id: c.hotkey_port.last_id(),
             success: false,
             fallback_active: false,
             error: Some("device busy".to_string()),
@@ -2445,7 +2412,7 @@ fn hotkey_rebind_failure_reverts_the_binding_the_tray_menu_reports() {
 }
 
 #[test]
-fn pending_hotkey_op_ack_timeout_reverts_like_a_failure() {
+fn a_rebind_without_an_ack_by_its_deadline_reverts_like_a_failure() {
     let base = Instant::now();
     let mut c = test_controller(base);
     c.handle_message(
@@ -2459,7 +2426,7 @@ fn pending_hotkey_op_ack_timeout_reverts_like_a_failure() {
 
     assert_eq!(c.config.hotkeys.brightness_up, DEFAULT_HOTKEY_UP);
     assert!(c.hotkeys_degraded);
-    assert!(c.pending_hotkey_op.is_none());
+    assert_eq!(waiting_ops(&c), []);
     assert_eq!(
         c.settings.errors,
         vec!["Hotkey thread did not respond".to_string()]
@@ -2467,7 +2434,7 @@ fn pending_hotkey_op_ack_timeout_reverts_like_a_failure() {
 }
 
 #[test]
-fn pending_hotkey_op_within_the_deadline_is_left_alone() {
+fn a_rebind_within_its_ack_deadline_is_left_alone() {
     let base = Instant::now();
     let mut c = test_controller(base);
     c.handle_message(
@@ -2483,7 +2450,7 @@ fn pending_hotkey_op_within_the_deadline_is_left_alone() {
 
     assert_eq!(c.config.hotkeys.brightness_up, "Alt+Up");
     assert!(!c.hotkeys_degraded);
-    assert!(c.pending_hotkey_op.is_some());
+    assert!(matches!(waiting_ops(&c)[..], [HotkeyOp::Rebind(_)]));
     assert_eq!(c.settings.errors, Vec::<String>::new());
 }
 
@@ -2509,13 +2476,7 @@ fn hotkeys_degraded_clears_on_a_later_successful_rebind() {
     )
     .unwrap();
     c.handle_message(
-        BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Rebind,
-            success: true,
-            fallback_active: false,
-            error: None,
-            restore_error: None,
-        },
+        hotkey_answer(c.hotkey_port.last_id(), true),
         t2 + Duration::from_millis(50),
     )
     .unwrap();
@@ -2524,6 +2485,200 @@ fn hotkeys_degraded_clears_on_a_later_successful_rebind() {
         !c.health_warnings().hotkeys_degraded,
         "a later successful ack clears the degraded warning"
     );
+}
+
+// ── Hotkey answers matched to their operation ────────────────────────
+
+#[test]
+fn a_refusal_handled_after_a_capture_started_reverts_and_is_reported() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    let change = change_hotkey_up(&mut c, "Alt+Up", base);
+    c.handle_message(BrightnessMessage::HotkeyCaptureStarted, base)
+        .unwrap();
+
+    c.handle_message(hotkey_answer(change, false), base)
+        .unwrap();
+
+    assert_eq!(c.config.hotkeys.brightness_up, DEFAULT_HOTKEY_UP);
+    assert_eq!(c.settings.errors, vec!["taken".to_string()]);
+    assert!(c.hotkeys_degraded);
+    assert_eq!(saved_hotkey_up(&mut c, base), DEFAULT_HOTKEY_UP);
+}
+
+#[test]
+fn a_refusal_handled_after_restore_defaults_posted_leaves_the_defaults() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    let refused = change_hotkey_up(&mut c, "Alt+Up", base);
+    c.handle_message(
+        BrightnessMessage::SettingChanged(SettingChange::RestoreDefaults),
+        base,
+    )
+    .unwrap();
+    let restore = c.hotkey_port.last_id();
+
+    c.handle_message(hotkey_answer(refused, false), base)
+        .unwrap();
+    c.handle_message(hotkey_answer(restore, true), base)
+        .unwrap();
+
+    assert_eq!(c.settings.errors, vec!["taken".to_string()]);
+    assert_eq!(c.config.hotkeys.brightness_up, DEFAULT_HOTKEY_UP);
+    assert_eq!(saved_hotkey_up(&mut c, base), DEFAULT_HOTKEY_UP);
+}
+
+#[test]
+fn a_refusal_after_an_accepted_change_falls_back_to_that_change() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    c.handle_message(
+        BrightnessMessage::SettingChanged(SettingChange::InterceptBrightnessKeys(true)),
+        base,
+    )
+    .unwrap();
+    let accepted = c.hotkey_port.last_id();
+    c.handle_message(BrightnessMessage::HotkeyCaptureStarted, base)
+        .unwrap();
+    let suspend = c.hotkey_port.last_id();
+    let refused = change_hotkey_up(&mut c, "Alt+Up", base);
+
+    c.handle_message(hotkey_answer(accepted, true), base)
+        .unwrap();
+    c.handle_message(hotkey_answer(suspend, true), base)
+        .unwrap();
+    c.handle_message(hotkey_answer(refused, false), base)
+        .unwrap();
+
+    assert_eq!(c.settings.errors, vec!["taken".to_string()]);
+    assert_eq!(saved_hotkey_up(&mut c, base), DEFAULT_HOTKEY_UP);
+    let (saved, ..) = c.store.saves.last().unwrap();
+    assert!(
+        saved.hotkeys.intercept_brightness_keys,
+        "the accepted change stays"
+    );
+}
+
+#[test]
+fn two_refusals_in_a_row_fall_back_to_the_bindings_before_both() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    let first = change_hotkey_up(&mut c, "Alt+Up", base);
+    let second = change_hotkey_up(&mut c, "Alt+Left", base);
+
+    c.handle_message(hotkey_answer(first, false), base).unwrap();
+    assert_eq!(
+        c.config.hotkeys.brightness_up, "Alt+Left",
+        "the second change is still in flight"
+    );
+    c.handle_message(hotkey_answer(second, false), base)
+        .unwrap();
+
+    assert_eq!(
+        c.settings.errors,
+        vec!["taken".to_string(), "taken".to_string()]
+    );
+    assert_eq!(saved_hotkey_up(&mut c, base), DEFAULT_HOTKEY_UP);
+}
+
+#[test]
+fn a_rebind_without_an_ack_times_out_although_a_newer_operation_was_answered() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    change_hotkey_up(&mut c, "Alt+Up", base);
+    let later = base + Duration::from_secs(1);
+    c.handle_message(BrightnessMessage::HotkeyCaptureStarted, later)
+        .unwrap();
+    let suspend = c.hotkey_port.last_id();
+    c.handle_message(hotkey_answer(suspend, true), later)
+        .unwrap();
+
+    let past_deadline = base + REBIND_TIMEOUT + Duration::from_millis(1);
+    c.supervise_and_watchdog(past_deadline);
+
+    assert_eq!(
+        c.settings.errors,
+        vec!["Hotkey thread did not respond".to_string()]
+    );
+    assert_eq!(saved_hotkey_up(&mut c, past_deadline), DEFAULT_HOTKEY_UP);
+}
+
+#[test]
+fn a_change_survives_the_respawn_of_the_hotkey_thread() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    change_hotkey_up(&mut c, "Alt+Up", base);
+
+    // The replacement thread registers the controller's current bindings.
+    assert_eq!(c.hotkey_config().0, "Alt+Up");
+    c.hotkey_thread_respawned(base + Duration::from_millis(100));
+    c.supervise_and_watchdog(base + REBIND_TIMEOUT + Duration::from_millis(1));
+
+    assert_eq!(c.settings.errors, Vec::<String>::new());
+    assert_eq!(c.config.hotkeys.brightness_up, "Alt+Up");
+
+    // A later refusal falls back to what the replacement registered.
+    let refused = change_hotkey_up(&mut c, "Alt+Left", base + Duration::from_secs(10));
+    c.handle_message(
+        hotkey_answer(refused, false),
+        base + Duration::from_secs(10),
+    )
+    .unwrap();
+    assert_eq!(c.config.hotkeys.brightness_up, "Alt+Up");
+}
+
+/// Answers the operation `id` as done, with the hook unavailable.
+fn accept_without_the_hook(c: &mut TestController, id: HotkeyOpId, at: Instant) {
+    c.handle_message(
+        BrightnessMessage::HotkeyRebindResult {
+            id,
+            success: true,
+            fallback_active: true,
+            error: None,
+            restore_error: None,
+        },
+        at,
+    )
+    .unwrap();
+}
+
+#[test]
+fn the_interception_notice_is_sent_only_for_the_rebind_that_switched_it_on() {
+    let base = Instant::now();
+    let mut c = test_controller(base);
+    c.handle_message(
+        BrightnessMessage::SettingChanged(SettingChange::InterceptBrightnessKeys(true)),
+        base,
+    )
+    .unwrap();
+    let switched_on = c.hotkey_port.last_id();
+    accept_without_the_hook(&mut c, switched_on, base);
+    assert_eq!(c.settings.notices.len(), 1);
+
+    // A key change while interception stays on: the thread reports the
+    // missing hook again, and the status line keeps what it shows.
+    let key_change = change_hotkey_up(&mut c, "F5", base);
+    accept_without_the_hook(&mut c, key_change, base);
+
+    assert_eq!(c.settings.notices.len(), 1);
+}
+
+#[test]
+fn a_resume_sends_no_interception_notice() {
+    let base = Instant::now();
+    let mut config = Config::default();
+    config.hotkeys.intercept_brightness_keys = true;
+    let mut c = test_controller_with(config, Vec::new(), base);
+    c.handle_message(BrightnessMessage::HotkeyCaptureStarted, base)
+        .unwrap();
+    c.handle_message(BrightnessMessage::HotkeyCaptureEnded, base)
+        .unwrap();
+
+    let resume = c.hotkey_port.last_id();
+
+    accept_without_the_hook(&mut c, resume, base);
+
+    assert_eq!(c.settings.notices, Vec::<String>::new());
 }
 
 #[test]
@@ -2848,7 +3003,7 @@ fn hotkey_capture_started_suspends_interception() {
 
     assert!(c.capture_active);
     assert_eq!(c.hotkey_port.suspends, 1);
-    assert_eq!(c.pending_hotkey_op, Some((HotkeyOp::Suspend, base)));
+    assert_eq!(waiting_ops(&c), [HotkeyOp::Suspend]);
 }
 
 #[test]
@@ -2865,7 +3020,7 @@ fn hotkey_capture_started_post_failure_marks_degraded() {
         "the capture field still has focus even though the suspend post failed"
     );
     assert!(c.hotkeys_degraded);
-    assert!(c.pending_hotkey_op.is_none());
+    assert_eq!(waiting_ops(&c), []);
     assert_eq!(
         c.settings.errors,
         vec!["Could not reach the hotkey thread".to_string()]
@@ -2885,7 +3040,7 @@ fn hotkey_capture_ended_resumes_interception() {
 
     assert!(!c.capture_active);
     assert_eq!(c.hotkey_port.resumes, 1);
-    assert_eq!(c.pending_hotkey_op, Some((HotkeyOp::Resume, t2)));
+    assert_eq!(waiting_ops(&c), [HotkeyOp::Suspend, HotkeyOp::Resume]);
 }
 
 #[test]
@@ -2919,18 +3074,12 @@ fn suspend_ack_success_clears_pending_op() {
         .unwrap();
 
     c.handle_message(
-        BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Suspend,
-            success: true,
-            fallback_active: false,
-            error: None,
-            restore_error: None,
-        },
+        hotkey_answer(c.hotkey_port.last_id(), true),
         base + Duration::from_millis(20),
     )
     .unwrap();
 
-    assert!(c.pending_hotkey_op.is_none());
+    assert_eq!(waiting_ops(&c), []);
     assert!(!c.hotkeys_degraded);
 }
 
@@ -2938,20 +3087,15 @@ fn suspend_ack_success_clears_pending_op() {
 fn suspend_ack_failure_marks_degraded_without_reverting_config() {
     let base = Instant::now();
     let mut c = test_controller(base);
-    let up_before = c.config.hotkeys.brightness_up.clone();
+    // A rebind still in flight has a config change that a failed rebind
+    // would take back; a failed suspend must leave it alone.
+    change_hotkey_up(&mut c, "Alt+F1", base);
     c.handle_message(BrightnessMessage::HotkeyCaptureStarted, base)
         .unwrap();
-    // A rebind's revert stash is parked while the suspend's own ack is
-    // still outstanding (the single-slot `pending_hotkey_op` limitation:
-    // a later op can be posted before an earlier one's ack lands). If
-    // the `op == HotkeyOp::Rebind` guard on the revert were ever
-    // dropped, this stash would get reverted by the suspend's failure
-    // below, which is exactly what this test exists to catch.
-    c.prev_hotkeys = Some(("Alt+F1".to_string(), "Alt+F2".to_string(), false));
 
     c.handle_message(
         BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Suspend,
+            id: c.hotkey_port.last_id(),
             success: false,
             fallback_active: false,
             error: Some("device busy".to_string()),
@@ -2962,19 +3106,15 @@ fn suspend_ack_failure_marks_degraded_without_reverting_config() {
     .unwrap();
 
     assert_eq!(
-        c.config.hotkeys.brightness_up, up_before,
+        c.config.hotkeys.brightness_up, "Alt+F1",
         "a suspend has no config change to revert"
-    );
-    assert!(
-        c.prev_hotkeys.is_some(),
-        "a non-rebind failure must not consume or apply a parked rebind revert stash"
     );
     assert!(c.hotkeys_degraded);
     assert!(
         !c.hotkeys_lost,
         "a recoverable degraded warning must not touch the permanent give-up latch"
     );
-    assert!(c.pending_hotkey_op.is_none());
+    assert!(matches!(waiting_ops(&c)[..], [HotkeyOp::Rebind(_)]));
     assert_eq!(c.settings.errors, vec!["device busy".to_string()]);
 }
 
@@ -2982,29 +3122,27 @@ fn suspend_ack_failure_marks_degraded_without_reverting_config() {
 fn resume_ack_timeout_marks_degraded_without_reverting_config() {
     let base = Instant::now();
     let mut c = test_controller(base);
-    let up_before = c.config.hotkeys.brightness_up.clone();
     c.handle_message(BrightnessMessage::HotkeyCaptureStarted, base)
+        .unwrap();
+    let suspend = c.hotkey_port.last_id();
+    c.handle_message(hotkey_answer(suspend, true), base)
         .unwrap();
     c.handle_message(BrightnessMessage::HotkeyCaptureEnded, base)
         .unwrap();
-    // Same rationale as the suspend-failure test above: a parked rebind
-    // revert stash must survive a resume's ack timeout untouched.
-    c.prev_hotkeys = Some(("Alt+F1".to_string(), "Alt+F2".to_string(), false));
+    // Posted later, so still within its own deadline when the resume's
+    // passes: the resume's timeout must leave its config change alone.
+    change_hotkey_up(&mut c, "Alt+F1", base + Duration::from_secs(1));
 
     let past_deadline = base + REBIND_TIMEOUT + Duration::from_millis(1);
     c.supervise_and_watchdog(past_deadline);
 
-    assert_eq!(c.config.hotkeys.brightness_up, up_before);
-    assert!(
-        c.prev_hotkeys.is_some(),
-        "a non-rebind timeout must not consume or apply a parked rebind revert stash"
-    );
+    assert_eq!(c.config.hotkeys.brightness_up, "Alt+F1");
     assert!(c.hotkeys_degraded);
     assert!(
         !c.hotkeys_lost,
         "a recoverable degraded warning must not touch the permanent give-up latch"
     );
-    assert!(c.pending_hotkey_op.is_none());
+    assert!(matches!(waiting_ops(&c)[..], [HotkeyOp::Rebind(_)]));
     assert_eq!(
         c.settings.errors,
         vec!["Hotkey thread did not respond".to_string()]
@@ -3026,7 +3164,7 @@ fn hotkey_thread_respawned_resuspends_when_capture_is_active() {
         c.hotkey_port.suspends, 2,
         "the fresh thread registered everything and must be resuspended"
     );
-    assert_eq!(c.pending_hotkey_op, Some((HotkeyOp::Suspend, t2)));
+    assert_eq!(waiting_ops(&c), [HotkeyOp::Suspend]);
 }
 
 #[test]
@@ -3037,7 +3175,7 @@ fn hotkey_thread_respawned_is_a_no_op_without_active_capture() {
     c.hotkey_thread_respawned(base);
 
     assert_eq!(c.hotkey_port.suspends, 0);
-    assert!(c.pending_hotkey_op.is_none());
+    assert_eq!(waiting_ops(&c), []);
 }
 
 #[test]
@@ -3209,7 +3347,7 @@ fn hotkey_status_text_is_composed_in_the_controllers_language() {
     .unwrap();
     c.handle_message(
         BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Rebind,
+            id: c.hotkey_port.last_id(),
             success: false,
             fallback_active: false,
             error: Some("boom".to_string()),
@@ -3237,7 +3375,7 @@ fn a_failed_rebind_without_a_restore_error_shows_the_error_alone() {
     .unwrap();
     c.handle_message(
         BrightnessMessage::HotkeyRebindResult {
-            op: HotkeyOp::Rebind,
+            id: c.hotkey_port.last_id(),
             success: false,
             fallback_active: false,
             error: Some("boom".to_string()),

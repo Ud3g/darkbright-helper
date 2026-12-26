@@ -37,6 +37,14 @@ history lives in the git log.
 - If a monitor refuses the change to 0 %, the dimming overlay no longer stays on
   a screen whose backlight is still on. This also ends the dimming that a held
   key gave by accident on a monitor that refuses every change.
+- If Windows refuses a hotkey combination because another program owns it, the
+  settings window now always reports it and goes back to a combination that
+  works. Before, a refusal that arrived while another hotkey change was under
+  way could be lost: the refused combination was saved without an error, and
+  the app would not start the next time.
+- The notice that brightness keys cannot be intercepted now appears only when
+  interception is switched on. Before, it came back after every hotkey change
+  and replaced the notice for a key bound on its own.
 - An internal error in the settings window now closes only that window.
   Hotkeys, OSD and dimming keep working, and Settings can be opened again
   from the tray. Before, such an error ended the whole app.
