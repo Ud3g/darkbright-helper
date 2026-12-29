@@ -37,6 +37,10 @@ history lives in the git log.
 - If a monitor refuses the change to 0 %, the dimming overlay no longer stays on
   a screen whose backlight is still on. This also ends the dimming that a held
   key gave by accident on a monitor that refuses every change.
+- On a monitor whose brightness range is not 0-100, changes are no longer sent
+  on the wrong scale after its brightness could not be read once, for example
+  while it was in standby. Before, they were wrong until the next successful
+  read: on a 0-255 monitor, 80 % set 31 %.
 - If Windows refuses a hotkey combination because another program owns it, the
   settings window now always reports it and goes back to a combination that
   works. Before, a refusal that arrived while another hotkey change was under

@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use windows::Win32::Graphics::Gdi::HMONITOR;
 
+use crate::core::brightness::DeclaredMaxima;
 use crate::core::reconcile::{
     RESPAWN_MAX, RESPAWN_WINDOW, RespawnDecision, RespawnGate, RespawnOutcome,
 };
@@ -30,6 +31,9 @@ pub(crate) struct DdcWorker {
     /// worker needs no handle→id mapping of its own; resolving a cursor
     /// position to an identity happens on the main thread.
     monitors: HashMap<MonitorId, DdcMonitor>,
+    /// Not rebuilt with `monitors`, but gone with the worker: a respawned one
+    /// assumes the 0-100 scale until a read succeeds.
+    declared_maxima: DeclaredMaxima,
     /// Receiver for commands from the main thread.
     cmd_rx: Receiver<DdcCommand>,
     /// Sender for results back to the main thread.
@@ -47,6 +51,7 @@ impl DdcWorker {
     pub(crate) fn new(cmd_rx: Receiver<DdcCommand>, resp_tx: Sender<BrightnessMessage>) -> Self {
         Self {
             monitors: HashMap::new(),
+            declared_maxima: DeclaredMaxima::default(),
             cmd_rx,
             resp_tx,
         }
@@ -201,9 +206,13 @@ impl DdcWorker {
         let physical_monitors = get_physical_monitors(hmonitor)?;
 
         for p_mon in physical_monitors {
-            let mut ddc_mon = DdcMonitor::new(p_mon, monitor_id.clone());
+            let mut ddc_mon = DdcMonitor::new(
+                p_mon,
+                monitor_id.clone(),
+                self.declared_maxima.known(monitor_id),
+            );
 
-            match ddc_mon.get_brightness() {
+            match ddc_mon.get_brightness(&mut self.declared_maxima) {
                 Ok(brightness) => {
                     // The monitor's declared range travels with the value: a
                     // maximum other than 100 is the one condition that makes
@@ -218,8 +227,9 @@ impl DdcWorker {
                     // Unreadable is often transient (standby, KVM, DDC
                     // hiccup). Keep the handle so sets are still attempted
                     // instead of failing with "monitor not found" until the
-                    // next refresh; only the reported value is missing.
-                    log::warn!(monitor_id:% = monitor_id, error:% = e; "Could not read brightness; keeping handle for sets");
+                    // next refresh; only the reported value is missing. Those
+                    // sets are scaled with the maximum logged here.
+                    log::warn!(monitor_id:% = monitor_id, error:% = e, reported_max:? = ddc_mon.reported_max(); "Could not read brightness; keeping handle for sets");
                     self.monitors.insert(monitor_id.clone(), ddc_mon);
                 }
             }
