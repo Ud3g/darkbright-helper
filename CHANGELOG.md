@@ -5,58 +5,28 @@ history lives in the git log.
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-12-29
+
 ### Added
 
-- F13–F24 can be used as hotkeys. The settings window accepts them without
-  Ctrl, Alt or Win too, which suits programmable keyboards.
-- The settings window also accepts F1–F11, Insert, Home, End, Page Up and Page
-  Down as a hotkey without Ctrl, Alt or Win. A notice then says that other
-  programs no longer receive the key.
+- F13–F24 can be used as hotkeys, also on their own without Ctrl, Alt or Win.
+- F1–F11, Insert, Home, End, Page Up and Page Down can be used as a hotkey on
+  their own in the settings window. A notice says that other programs no longer
+  receive the key.
 
 ### Fixed
 
-- Saving settings no longer deletes keys in `config.json` that the app does not
-  know: hand-written `monitors` settings, a newer version's fields after a
-  downgrade, or a typo still waiting to be fixed. Monitor entries are also no
-  longer filled up with `null` values.
-- Settings edited by hand in `config.json` while the app runs are no longer
-  lost when other settings are changed in the settings window. Before, the
-  first save kept them and the next one removed them.
+- The screen no longer lags behind the OSD while a brightness key is held.
 - "Resync brightness every" and "Resync after inactivity" can be switched on
-  again in the settings window after they were saved as off. Before, ticking
-  the box saved 0, which left the resync off.
-- The screen no longer lags behind the OSD while a brightness key is held, which
-  with a small step could go on for seconds after the release. If the monitor
-  refuses the change, the OSD now shows the error for a held key too.
-- "Restore defaults" now resets the opacity and display time of the running OSD
-  too. Before, the OSD kept the old values until the app was restarted.
-- If a monitor refuses the last step of a held brightness key, the app now
-  carries on from the last value the monitor took. Before, it fell back to the
-  value from before the key was pressed, so the next press could make a large
-  jump or do nothing.
-- If a monitor refuses the change to 0 %, the dimming overlay no longer stays on
-  a screen whose backlight is still on. This also ends the dimming that a held
-  key gave by accident on a monitor that refuses every change.
-- On a monitor whose brightness range is not 0-100, changes are no longer sent
-  on the wrong scale after its brightness could not be read once, for example
-  while it was in standby. Before, they were wrong until the next successful
-  read: on a 0-255 monitor, 80 % set 31 %.
-- If Windows refuses a hotkey combination because another program owns it, the
-  settings window now always reports it and goes back to a combination that
-  works. Before, a refusal that arrived while another hotkey change was under
-  way could be lost: the refused combination was saved without an error, and
-  the app would not start the next time.
-- The notice that brightness keys cannot be intercepted now appears only when
-  interception is switched on. Before, it came back after every hotkey change
-  and replaced the notice for a key bound on its own.
-- An internal error in the settings window now closes only that window.
-  Hotkeys, OSD and dimming keep working, and Settings can be opened again
-  from the tray. Before, such an error ended the whole app.
-- If the OSD window cannot be created at startup, a message box now says so.
-  Before, the app ended without a word.
-- If the log file is deleted or moved while the app runs, the next log line
-  starts a new `darkbright.log`. Before, the app wrote on into the removed
-  file, and no new log file appeared until a restart.
+  again in the settings window after they were saved as off.
+- "Restore defaults" also resets the opacity and display time of the running
+  OSD, without a restart.
+- Saving settings no longer removes keys in `config.json` that the app does
+  not know, nor hand edits made while the app runs.
+- Further fixes for rare cases: a monitor that refuses a change or has a
+  brightness range other than 0-100, a hotkey combination that Windows
+  refuses, an internal error in the settings window, an OSD that cannot be
+  created at startup, and a log file deleted while the app runs.
 
 ## [0.14.0] — 2026-12-04
 
