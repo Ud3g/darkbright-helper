@@ -7,7 +7,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// File name of the active log file (lives in the config directory).
 pub const LOG_FILE_NAME: &str = "darkbright.log";
@@ -42,7 +42,7 @@ impl RotatingFileWriter {
             os.push(".old");
             PathBuf::from(os)
         };
-        let file = OpenOptions::new().create(true).append(true).open(&path)?;
+        let file = open_append(&path)?;
         let current_len = file.metadata()?.len();
         Ok(Self {
             file,
@@ -63,20 +63,38 @@ impl RotatingFileWriter {
         self.file.flush()?;
         // Windows: std opens files with FILE_SHARE_DELETE, so renaming while
         // our handle is open is fine; the handle then points at the .old file
-        // and is replaced below.
+        // and is replaced below, or by the next write if the open fails.
         std::fs::rename(&self.path, &self.old_path)?;
-        self.file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
+        self.file = open_append(&self.path)?;
         self.current_len = 0;
         Ok(())
     }
+
+    /// Starts a new file at the active path when none is there; the rotation
+    /// bullet under "Logging Strategy" in `docs/architecture.md` says why.
+    /// Only a definite "not found" counts, not a path that cannot be checked.
+    fn recreate_if_missing(&mut self) {
+        if !matches!(self.path.try_exists(), Ok(false)) {
+            return;
+        }
+        if let Ok(file) = open_append(&self.path) {
+            // Not assumed empty: another process may have created the file
+            // between the check and the open.
+            self.current_len = file.metadata().map_or(0, |m| m.len());
+            self.file = file;
+        }
+    }
+}
+
+fn open_append(path: &Path) -> io::Result<File> {
+    OpenOptions::new().create(true).append(true).open(path)
 }
 
 impl Write for RotatingFileWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let incoming = u64::try_from(buf.len()).unwrap_or(u64::MAX);
+        // Before the rotation decision, so a missing file is never rotated.
+        self.recreate_if_missing();
         // Never rotate an empty file: a single over-cap record is written
         // as-is instead of rotating forever without progress.
         if self.current_len > 0 && self.current_len.saturating_add(incoming) > self.max_bytes {
@@ -108,7 +126,8 @@ mod tests {
     const LOG_FILE_OLD_NAME: &str = "darkbright.log.old";
 
     fn test_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(name);
+        // Per process: two `cargo test` runs at once must not share a folder.
+        let dir = std::env::temp_dir().join(format!("{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -181,6 +200,45 @@ mod tests {
             "aaaabbbb"
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "cccc");
+    }
+
+    #[test]
+    fn a_deleted_file_is_recreated_by_the_next_write() {
+        let dir = test_dir("darkbright_test_logfile_deleted");
+        let path = dir.join(LOG_FILE_NAME);
+        let mut w = RotatingFileWriter::open(path.clone(), 1024).unwrap();
+        w.write_all(b"before\n").unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        w.write_all(b"after\n").unwrap();
+        w.flush().unwrap();
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "after\n");
+    }
+
+    #[test]
+    fn a_file_renamed_away_is_left_alone_and_the_cap_applies_to_its_successor() {
+        let dir = test_dir("darkbright_test_logfile_renamed");
+        let path = dir.join(LOG_FILE_NAME);
+        let moved = dir.join("moved.log");
+        let mut w = RotatingFileWriter::open(path.clone(), 10).unwrap();
+        w.write_all(b"aaaaaaaa").unwrap();
+        std::fs::rename(&path, &moved).unwrap();
+
+        w.write_all(b"bb").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "bb");
+        // 4 bytes in the new file: a count carried over from the moved one
+        // (8 + 2 + 2) would rotate here.
+        w.write_all(b"cc").unwrap();
+        w.write_all(b"dddddddd").unwrap(); // 4 + 8 exceeds the cap: rotates
+        w.flush().unwrap();
+
+        assert_eq!(std::fs::read_to_string(&moved).unwrap(), "aaaaaaaa");
+        assert_eq!(
+            std::fs::read_to_string(dir.join(LOG_FILE_OLD_NAME)).unwrap(),
+            "bbcc"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "dddddddd");
     }
 
     #[test]
