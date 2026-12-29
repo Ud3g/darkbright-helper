@@ -50,6 +50,9 @@ history lives in the git log.
   from the tray. Before, such an error ended the whole app.
 - If the OSD window cannot be created at startup, a message box now says so.
   Before, the app ended without a word.
+- If the log file is deleted or moved while the app runs, the next log line
+  starts a new `darkbright.log`. Before, the app wrote on into the removed
+  file, and no new log file appeared until a restart.
 
 ## [0.14.0] — 2026-12-04
 

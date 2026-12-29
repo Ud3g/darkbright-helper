@@ -967,7 +967,12 @@ retrievable artifact for field reports. Mechanics:
   1 MB it is renamed over `darkbright.log.old` (replacing it) and a fresh file
   starts — worst-case ~2 MB disk, always ≥1 MB of recent history. A failed
   rotation (e.g. transient file lock) degrades to a temporarily oversized file
-  and is retried on the next over-cap write; logging never stops.
+  and is retried on the next over-cap write; logging never stops. The writer
+  holds one open handle, which follows a deleted or moved file, so it looks at
+  the path before every write: if no file is there, the record starts a new one
+  (if that cannot be created, it goes where the handle points and the next write
+  tries again). A file replaced by another at the same path, or emptied in
+  place, is not noticed.
 - **Level:** `logging.file_level` filters the file independently of the
   console (`RUST_LOG` does not affect the file). At `debug` and below the file
   will contain monitor serial numbers and absolute paths (debug-only under the
@@ -2691,6 +2696,8 @@ release history, not in a table here.
 7. **Expected**: An error line reports the invalid value; the file logs at the default `info` level
 8. With `file_enabled` still `true`, make the sink unbuildable — e.g. deny your user write access to `%APPDATA%\BrightnessControl`, or hold `darkbright.log` open exclusively from another process — and start a **release** build (no console)
 9. **Expected**: The app runs normally and the tray menu opens with a grayed "⚠ File logging failed to start — check the log folder is writable" line; the tray icon stays unbadged (this condition does not mean brightness control is broken); the tooltip reads "darkbright-helper – file logging off"
+10. Start normally again with file logging on, delete `darkbright.log` in Explorer while the app runs, then pick another language in the settings window
+11. **Expected**: `darkbright.log` is back in the folder and starts with the "UI language changed" line (a recreated file has no version-stamped first line, like a rotated one)
 
 #### Degraded-State Tray Indicator Test
 1. Start the application with `RUST_LOG=debug`
