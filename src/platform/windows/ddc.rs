@@ -26,7 +26,7 @@ use windows::core::PCWSTR;
 use std::thread;
 use std::time::Duration;
 
-use crate::core::brightness::{percent_from_vcp, vcp_from_percent};
+use crate::core::brightness::{DeclaredMaxima, percent_from_vcp, vcp_from_percent};
 use crate::core::edid::parse_edid;
 use crate::core::state::MonitorId;
 use crate::error::{BrightnessError, Result};
@@ -281,30 +281,32 @@ pub(crate) fn set_vcp_feature(
 pub(crate) struct DdcMonitor {
     handle: PhysicalMonitor,
     id: MonitorId,
-    /// Maximum VCP 0x10 value this monitor declares, learned from the first
-    /// successful read.
+    /// Maximum VCP 0x10 value this monitor declares: the one it was created
+    /// with, until a read of its own declares a usable one.
     ///
     /// Luminance is a *continuous* VCP control: the value is 16-bit on the wire
     /// and MCCS does not require the maximum to be 100, so the monitor's own
-    /// declared range is the only correct divisor. `None` until a read
-    /// succeeds, which callers must treat as "assume the common 0-100 scale"
-    /// rather than "no scaling" — see `percent_from_vcp`.
+    /// declared range is the only correct divisor. `None` while no read has
+    /// declared a usable one since the worker started, which callers must
+    /// treat as "assume the common 0-100 scale" rather than "no scaling" — see
+    /// `percent_from_vcp`.
     reported_max: Option<u32>,
 }
 
 impl DdcMonitor {
-    /// Creates a new `DdcMonitor` instance.
+    /// Creates a new `DdcMonitor` instance. `known_max` is what
+    /// `DeclaredMaxima` holds for `id`.
     #[must_use]
-    pub(crate) fn new(handle: PhysicalMonitor, id: MonitorId) -> Self {
+    pub(crate) fn new(handle: PhysicalMonitor, id: MonitorId, known_max: Option<u32>) -> Self {
         Self {
             handle,
             id,
-            reported_max: None,
+            reported_max: known_max,
         }
     }
 
-    /// Returns the maximum VCP 0x10 value the monitor declared, if a read has
-    /// established it.
+    /// Returns the maximum VCP 0x10 value the monitor declared, if a read
+    /// through this handle or an earlier one has established it.
     ///
     /// Worth logging: a maximum other than 100 is the condition under which
     /// every unscaled brightness value in a field log is wrong, and it is not
@@ -317,14 +319,15 @@ impl DdcMonitor {
     /// Reads the current brightness from the monitor via DDC/CI, as a
     /// percentage of the range the monitor declares.
     ///
-    /// Records that declared range for use by subsequent writes.
+    /// Records that declared range, here and in `maxima`, for use by
+    /// subsequent writes.
     ///
     /// # Errors
     ///
     /// Returns a `WindowsApi` error if the brightness cannot be read.
-    pub(crate) fn get_brightness(&mut self) -> Result<u8> {
+    pub(crate) fn get_brightness(&mut self, maxima: &mut DeclaredMaxima) -> Result<u8> {
         let (current, max) = get_vcp_feature(&self.handle, &self.id.base_display_name(), 0x10)?;
-        self.reported_max = Some(max);
+        self.reported_max = maxima.record(&self.id, max);
 
         Ok(percent_from_vcp(current, self.reported_max))
     }

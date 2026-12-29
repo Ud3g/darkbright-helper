@@ -6,7 +6,12 @@
 //! It also owns the conversion between the percentages used everywhere above
 //! the platform seam and the raw values DDC/CI actually carries. Brightness is
 //! a *percentage* throughout this crate — the one place raw hardware values
-//! exist is inside the Windows DDC module, which converts at its boundary.
+//! exist is inside the Windows DDC module, which converts at its boundary. The
+//! scale each monitor declared for that conversion is remembered here too.
+
+use std::collections::HashMap;
+
+use crate::core::state::MonitorId;
 
 /// Maximum hardware brightness value.
 pub(crate) const BRIGHTNESS_MAX: u8 = 100;
@@ -165,6 +170,35 @@ pub(crate) fn vcp_from_percent(percent: u8, reported_max: Option<u32>) -> u32 {
     u32::try_from(raw.min(scale)).unwrap_or(u32::MAX)
 }
 
+/// The last usable VCP 0x10 maximum each monitor declared.
+///
+/// Held apart from the monitor handles, which every refresh rebuilds: a
+/// rebuilt monitor whose read fails would otherwise convert its writes with
+/// the assumed scale. Nothing is ever removed, so a monitor missing from a
+/// refresh still has its scale when it returns.
+#[derive(Debug, Default)]
+pub(crate) struct DeclaredMaxima {
+    by_monitor: HashMap<MonitorId, u32>,
+}
+
+impl DeclaredMaxima {
+    /// The maximum `id` last declared: what a rebuilt monitor starts with.
+    #[must_use]
+    pub(crate) fn known(&self, id: &MonitorId) -> Option<u32> {
+        self.by_monitor.get(id).copied()
+    }
+
+    /// Takes in the maximum a successful read declared and returns the one to
+    /// convert with from now on. A declared zero is not a scale (see
+    /// `vcp_scale`), so it leaves a known maximum in place.
+    pub(crate) fn record(&mut self, id: &MonitorId, declared: u32) -> Option<u32> {
+        if declared > 0 {
+            self.by_monitor.insert(id.clone(), declared);
+        }
+        self.known(id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,5 +327,65 @@ mod tests {
         // raw * 100 leaves u32 range long before this; the math must widen.
         assert_eq!(percent_from_vcp(u32::MAX / 2, Some(u32::MAX)), 50);
         assert_eq!(vcp_from_percent(100, Some(u32::MAX)), u32::MAX);
+    }
+
+    // ── Declared maxima across refreshes ─────────────────────────────────────
+
+    fn monitor(serial: &str) -> MonitorId {
+        MonitorId::new("TST", "Scaled", Some(serial.to_string()))
+    }
+
+    #[test]
+    fn a_declared_maximum_outlives_a_refresh_whose_read_fails() {
+        let id = monitor("A");
+        let mut maxima = DeclaredMaxima::default();
+        maxima.record(&id, 255);
+
+        // The failed read declares nothing; the rebuilt monitor asks.
+        assert_eq!(vcp_from_percent(50, maxima.known(&id)), 128);
+    }
+
+    #[test]
+    fn a_declared_zero_leaves_the_known_maximum_in_place() {
+        let id = monitor("A");
+        let mut maxima = DeclaredMaxima::default();
+        maxima.record(&id, 255);
+
+        assert_eq!(maxima.record(&id, 0), Some(255));
+        assert_eq!(maxima.known(&id), Some(255));
+    }
+
+    #[test]
+    fn a_declared_zero_with_nothing_known_keeps_the_assumed_scale() {
+        let id = monitor("A");
+        let mut maxima = DeclaredMaxima::default();
+
+        let max = maxima.record(&id, 0);
+
+        assert_eq!(max, None);
+        assert_eq!(maxima.known(&id), None);
+        assert_eq!(percent_from_vcp(42, max), 42);
+        assert_eq!(vcp_from_percent(42, max), 42);
+    }
+
+    #[test]
+    fn a_later_declared_maximum_replaces_the_known_one() {
+        let id = monitor("A");
+        let mut maxima = DeclaredMaxima::default();
+        maxima.record(&id, 255);
+
+        assert_eq!(maxima.record(&id, 1000), Some(1000));
+        assert_eq!(vcp_from_percent(50, maxima.known(&id)), 500);
+    }
+
+    #[test]
+    fn a_maximum_stays_known_through_a_refresh_without_its_monitor() {
+        let (gone, present) = (monitor("A"), monitor("B"));
+        let mut maxima = DeclaredMaxima::default();
+        maxima.record(&gone, 255);
+
+        maxima.record(&present, 100);
+
+        assert_eq!(maxima.known(&gone), Some(255));
     }
 }
