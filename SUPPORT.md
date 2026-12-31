@@ -5,8 +5,7 @@
 This is a spare-time project by one person with a full-time job and a family. I will
 generally look at problems, but **there is no response-time commitment of any kind** — an
 issue may be answered quickly, sit for a very long time, or in the worst case never be
-resolved. Long quiet periods are normal and do not mean the project is abandoned. Details:
-[Support and cadence](README.md#support-and-cadence) in the README.
+resolved. Long quiet periods are normal and do not mean the project is abandoned.
 
 Security reports go through a separate, private channel — see [SECURITY.md](SECURITY.md),
 not the issue tracker.
@@ -14,8 +13,8 @@ not the issue tracker.
 ## Before opening an issue
 
 1. Update to the **latest release** — only that one receives fixes.
-2. Skim the README, especially
-   [Brightness Key Limitations](README.md#brightness-key-limitations) (dedicated
+2. Skim the README, especially the hotkey notes under
+   [Quick start](README.md#quick-start) (dedicated
    brightness keys not working is usually your keyboard's firmware, not a bug) and
    [Running an unsigned binary](docs/unsigned-binary.md) (SmartScreen and
    Defender warnings are expected and documented).
@@ -42,7 +41,8 @@ problems are guesswork:
    "logging": { "file_enabled": true, "file_level": "debug" }
    ```
 2. Restart the tool and reproduce the problem.
-3. Attach `%APPDATA%\BrightnessControl\darkbright.log` to the issue.
+3. Attach `%APPDATA%\BrightnessControl\darkbright.log` to the issue (tray menu → "Open Log
+   Folder" takes you there).
 
 **Privacy note before you attach it:** at `debug` level the log contains your monitors'
 serial numbers and absolute paths including your Windows user name. Skim it first and

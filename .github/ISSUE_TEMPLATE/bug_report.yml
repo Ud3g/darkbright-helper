@@ -18,9 +18,9 @@ body:
         - label: I searched existing issues, including closed ones
           required: true
         - label: >-
-            This is not about dedicated brightness keys not working (see "Brightness Key
-            Limitations" in the README) or SmartScreen/Defender warnings (see "Running an
-            unsigned binary")
+            This is not about dedicated brightness keys not working (see the hotkey notes
+            under "Quick start" in the README) or SmartScreen/Defender warnings (see "Running
+            an unsigned binary")
           required: true
 
   - type: input
