@@ -27,6 +27,8 @@ some.
   platform-agnostic logic in `src/core/` and `src/error.rs` does compile and test
   anywhere.
 - MSRV is **Rust 1.88** (2024 edition).
+- A debug build (`cargo build`) keeps a console window open and logs to it; `RUST_LOG` sets
+  the level. A release build hides the console.
 
 Every PR must pass what CI enforces:
 

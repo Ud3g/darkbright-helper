@@ -5,7 +5,7 @@ everything that follows from that: the prompts you will see, why they keep comin
 antivirus false positives that unsigned native executables attract, and what you can verify
 instead of trusting the file blindly.
 
-The short version lives in the [README](../README.md#running-an-unsigned-binary); this is
+The short version lives in the [README](../README.md#from-github-releases); this is
 the long one, for when a warning has actually stopped you.
 
 ## The prompts, and how to get past them
